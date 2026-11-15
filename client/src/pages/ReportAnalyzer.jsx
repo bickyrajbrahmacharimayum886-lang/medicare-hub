@@ -1,0 +1,130 @@
+import { useEffect, useState } from "react";
+import axios from "axios";
+
+const STATUS_STYLES = {
+  normal: "bg-green-100 text-green-800",
+  low: "bg-yellow-100 text-yellow-800",
+  high: "bg-orange-100 text-orange-800",
+  critical: "bg-red-100 text-red-800",
+};
+
+export default function ReportAnalyzer() {
+  const [patients, setPatients] = useState([]);
+  const [patientId, setPatientId] = useState("");
+  const [file, setFile] = useState(null);
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [report, setReport] = useState(null);
+
+  useEffect(() => {
+    axios.get("/api/patients").then((r) => setPatients(r.data)).catch(() => {});
+  }, []);
+
+  async function handleAnalyze() {
+    setError("");
+    setReport(null);
+    if (!file && !text.trim()) {
+      setError("Upload a PDF or paste the report text first.");
+      return;
+    }
+    const form = new FormData();
+    if (file) form.append("file", file);
+    else form.append("text", text);
+    if (patientId) form.append("patientId", patientId);
+
+    setLoading(true);
+    try {
+      const { data } = await axios.post("/api/reports/analyze", form);
+      setReport(data);
+    } catch (err) {
+      setError(err.response?.data?.error || "Something went wrong. Is the server running?");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold text-teal-800">Report Analyzer</h1>
+      <p className="text-slate-600 mt-1">
+        Upload a text-based lab report PDF, or paste the report text.
+      </p>
+
+      <div className="bg-white border border-slate-200 rounded-xl p-5 mt-6 space-y-4">
+        <div>
+          <label className="block text-sm font-medium mb-1">Patient (optional)</label>
+          <select
+            value={patientId}
+            onChange={(e) => setPatientId(e.target.value)}
+            className="border border-slate-300 rounded-md px-3 py-2 w-full md:w-72"
+          >
+            <option value="">No patient selected</option>
+            {patients.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1">PDF report</label>
+          <input
+            type="file"
+            accept="application/pdf"
+            onChange={(e) => setFile(e.target.files[0] || null)}
+            className="block text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1">Or paste report text</label>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={4}
+            placeholder="Hemoglobin 10.2 g/dL, WBC 12500, Fasting Glucose 182 mg/dL ..."
+            className="border border-slate-300 rounded-md px-3 py-2 w-full text-sm"
+          />
+        </div>
+
+        <button
+          onClick={handleAnalyze}
+          disabled={loading}
+          className="bg-teal-700 text-white px-5 py-2 rounded-md hover:bg-teal-800 disabled:opacity-60"
+        >
+          {loading ? "Analyzing..." : "Analyze report"}
+        </button>
+
+        {error && <p className="text-red-700 text-sm">{error}</p>}
+      </div>
+
+      {report && (
+        <div className="mt-6">
+          <div className="bg-teal-50 border border-teal-200 rounded-xl p-4">
+            <p className="font-semibold text-teal-900">{report.summary}</p>
+          </div>
+
+          <div className="grid gap-3 mt-4">
+            {report.results.map((r) => (
+              <div key={r.name} className="bg-white border border-slate-200 rounded-xl p-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h3 className="font-semibold">{r.name}</h3>
+                  <span className={`text-xs font-semibold px-2 py-1 rounded-full uppercase ${STATUS_STYLES[r.status]}`}>
+                    {r.status}
+                  </span>
+                </div>
+                <p className="text-sm mt-1">
+                  <span className="font-medium">{r.value} {r.unit}</span>
+                  <span className="text-slate-500"> (normal: {r.normalRange})</span>
+                </p>
+                <p className="text-sm text-slate-600 mt-2">{r.explanation}</p>
+              </div>
+            ))}
+          </div>
+
+          <p className="text-xs text-slate-500 mt-4">{report.disclaimer}</p>
+        </div>
+      )}
+    </div>
+  );
+}

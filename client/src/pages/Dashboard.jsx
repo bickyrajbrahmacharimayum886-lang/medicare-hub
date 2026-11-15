@@ -1,0 +1,181 @@
+import { useEffect, useState, useCallback } from "react";
+import axios from "axios";
+import {
+  LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
+} from "recharts";
+
+const STATUS = {
+  normal:   { label: "Stable",   card: "border-slate-200",                   badge: "bg-green-100 text-green-800" },
+  warning:  { label: "Warning",  card: "border-amber-300",                   badge: "bg-amber-100 text-amber-800" },
+  critical: { label: "Critical", card: "border-red-400 ring-2 ring-red-200", badge: "bg-red-100 text-red-800" },
+};
+
+const METRIC_LABEL = {
+  heartRate: "Heart rate",
+  spo2: "SpO2",
+  systolic: "Systolic BP",
+  temperature: "Temperature",
+};
+
+function Tile({ label, value, unit }) {
+  return (
+    <div className="bg-slate-50 rounded-2xl px-3 py-2">
+      <p className="text-[11px] text-slate-500">{label}</p>
+      <p className="font-bold text-slate-900">
+        {value} <span className="text-xs font-medium text-slate-500">{unit}</span>
+      </p>
+    </div>
+  );
+}
+
+export default function Dashboard() {
+  const [vitals, setVitals] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [selected, setSelected] = useState(1);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [v, a, h] = await Promise.all([
+        axios.get("/api/vitals/latest"),
+        axios.get("/api/alerts"),
+        axios.get(`/api/vitals/${selected}/history?limit=20`),
+      ]);
+      setVitals(v.data);
+      setAlerts(a.data);
+      setHistory(
+        h.data.map((r) => ({
+          ...r,
+          time: new Date(r.timestamp).toLocaleTimeString([], { minute: "2-digit", second: "2-digit" }),
+        }))
+      );
+      setError("");
+    } catch {
+      setError("Cannot reach the server. Is it running?");
+    }
+  }, [selected]);
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  async function acknowledge(id) {
+    await axios.post(`/api/alerts/${id}/acknowledge`);
+    load();
+  }
+
+  async function simulateEmergency() {
+    await axios.post(`/api/vitals/spike/${selected}`);
+    load();
+  }
+
+  const selectedName = vitals.find((v) => v.patientId === selected)?.name || "patient";
+  const criticalCount = alerts.filter((a) => a.severity === "critical").length;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-3xl font-extrabold text-teal-800">Monitoring Dashboard</h1>
+          <p className="text-slate-600 mt-1 flex items-center gap-2 text-sm">
+            <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
+            Live vitals, updated every 3 seconds (simulated data)
+          </p>
+        </div>
+        <button
+          onClick={simulateEmergency}
+          className="border border-red-300 text-red-700 font-semibold text-sm px-4 py-2 rounded-full hover:bg-red-50 transition"
+        >
+          Simulate emergency for {selectedName}
+        </button>
+      </div>
+
+      {error && <p className="mt-4 text-red-700 text-sm">{error}</p>}
+
+      {criticalCount > 0 && (
+        <div className="mt-5 bg-red-600 text-white rounded-2xl px-5 py-3 font-semibold animate-pulse">
+          {criticalCount} critical alert{criticalCount > 1 ? "s" : ""} need attention
+        </div>
+      )}
+
+      <div className="grid gap-5 mt-6 lg:grid-cols-[2fr_1fr]">
+        {/* Patient cards */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          {vitals.map((v) => {
+            const s = STATUS[v.status] || STATUS.normal;
+            return (
+              <button
+                key={v.patientId}
+                onClick={() => setSelected(v.patientId)}
+                className={`text-left bg-white rounded-3xl p-5 border shadow-sm transition ${s.card} ${
+                  selected === v.patientId ? "outline-2 outline-teal-600" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-slate-900">{v.name}</h3>
+                  <span className={`text-xs font-semibold px-2 py-1 rounded-full ${s.badge}`}>{s.label}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-3">
+                  <Tile label="Heart rate" value={v.heartRate} unit="bpm" />
+                  <Tile label="SpO2" value={v.spo2} unit="%" />
+                  <Tile label="Blood pressure" value={`${v.systolic}/${v.diastolic}`} unit="mmHg" />
+                  <Tile label="Temperature" value={v.temperature} unit="°C" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Alerts */}
+        <div className="bg-white rounded-3xl p-5 shadow-sm h-fit">
+          <h2 className="font-extrabold text-lg text-slate-900">Active alerts</h2>
+          {alerts.length === 0 && <p className="text-sm text-slate-500 mt-3">No active alerts.</p>}
+          <div className="mt-3 space-y-3">
+            {alerts.map((a) => (
+              <div
+                key={a.id}
+                className={`rounded-2xl p-3 border ${
+                  a.severity === "critical" ? "bg-red-50 border-red-200" : "bg-amber-50 border-amber-200"
+                }`}
+              >
+                <p className="text-sm font-semibold text-slate-900">{a.patientName}</p>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {METRIC_LABEL[a.metric] || a.metric}: {a.value} (limit {a.threshold}) ·{" "}
+                  <span className="uppercase font-semibold">{a.severity}</span>
+                </p>
+                <button
+                  onClick={() => acknowledge(a.id)}
+                  className="mt-2 text-xs font-semibold bg-white border border-slate-300 rounded-full px-3 py-1 hover:bg-slate-50"
+                >
+                  Acknowledge
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Chart */}
+      <div className="bg-white rounded-3xl p-5 shadow-sm mt-5">
+        <h2 className="font-extrabold text-lg text-slate-900">Trend: {selectedName}</h2>
+        <p className="text-xs text-slate-500">Click a patient card to change the chart.</p>
+        <div className="h-60 mt-3">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={history}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+              <XAxis dataKey="time" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} domain={["auto", "auto"]} />
+              <Tooltip />
+              <Legend />
+              <Line type="monotone" dataKey="heartRate" name="Heart rate" stroke="#17584a" strokeWidth={2} dot={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="spo2" name="SpO2" stroke="#d97706" strokeWidth={2} dot={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}

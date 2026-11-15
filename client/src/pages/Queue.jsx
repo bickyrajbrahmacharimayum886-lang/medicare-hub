@@ -1,0 +1,193 @@
+import { useRole } from "../RoleContext.jsx";
+import { useEffect, useState, useCallback } from "react";
+import axios from "axios";
+
+const PRIORITY = {
+  critical: "bg-red-100 text-red-800",
+  urgent: "bg-amber-100 text-amber-800",
+  normal: "bg-green-100 text-green-800",
+};
+
+export default function Queue() {
+  const { role } = useRole();
+  const [queue, setQueue] = useState({ entries: [], currentWaitMinutes: 0, averageConsultMinutes: 10 });
+  const [patients, setPatients] = useState([]);
+  const [patientId, setPatientId] = useState("");
+  const [name, setName] = useState("");
+  const [reason, setReason] = useState("");
+  const [booked, setBooked] = useState(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { data } = await axios.get("/api/queue");
+      setQueue(data);
+    } catch {
+      setError("Cannot reach the server. Is it running?");
+    }
+  }, []);
+
+  useEffect(() => {
+    axios.get("/api/patients").then((r) => setPatients(r.data)).catch(() => {});
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  function pickPatient(id) {
+    setPatientId(id);
+    const p = patients.find((x) => String(x.id) === String(id));
+    setName(p ? p.name : "");
+  }
+
+  async function book(e) {
+    e.preventDefault();
+    setError("");
+    setBooked(null);
+    setSaving(true);
+    try {
+      const { data } = await axios.post("/api/queue/book", { patientId, patientName: name, reason });
+      setBooked(data);
+      setReason("");
+      load();
+    } catch (err) {
+      setError(err.response?.data?.error || "Could not book. Is the server running?");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function setStatus(id, status) {
+    await axios.patch(`/api/queue/${id}/status`, { status });
+    load();
+  }
+
+  const waiting = queue.entries.filter((e) => e.status === "waiting").length;
+
+  return (
+    <div>
+      <h1 className="text-3xl font-extrabold text-teal-800">Queue Management</h1>
+      <p className="text-slate-600 mt-1 text-sm">
+        Book a visit and see the estimated wait. Urgent and critical patients are moved up automatically.
+      </p>
+
+      <div className="grid grid-cols-2 gap-4 mt-6 max-w-md">
+        <div className="bg-white rounded-3xl p-5 shadow-sm">
+          <p className="text-3xl font-extrabold text-teal-800">{queue.currentWaitMinutes} min</p>
+          <p className="text-xs text-slate-500 mt-1">estimated wait for a new booking</p>
+        </div>
+        <div className="bg-white rounded-3xl p-5 shadow-sm">
+          <p className="text-3xl font-extrabold text-teal-800">{waiting}</p>
+          <p className="text-xs text-slate-500 mt-1">patients waiting</p>
+        </div>
+      </div>
+
+      <div className="grid gap-5 mt-6 lg:grid-cols-[1fr_1.4fr]">
+        {/* Booking form */}
+        <form onSubmit={book} className="bg-white rounded-3xl p-6 shadow-sm h-fit space-y-4">
+          <h2 className="font-extrabold text-lg text-slate-900">Book a visit</h2>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Existing patient (optional)</label>
+            <select
+              value={patientId}
+              onChange={(e) => pickPatient(e.target.value)}
+              className="border border-slate-300 rounded-xl px-3 py-2 w-full"
+            >
+              <option value="">New walk-in patient</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Patient name</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="border border-slate-300 rounded-xl px-3 py-2 w-full"
+              placeholder="Full name"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Reason for visit</label>
+            <textarea
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={3}
+              className="border border-slate-300 rounded-xl px-3 py-2 w-full text-sm"
+              placeholder="e.g. Fever and cough, or Chest pain"
+            />
+          </div>
+
+          <button
+            disabled={saving}
+            className="bg-teal-700 text-white font-semibold px-6 py-3 rounded-full hover:bg-teal-800 transition disabled:opacity-60"
+          >
+            {saving ? "Booking..." : "Book appointment"}
+          </button>
+
+          {error && <p className="text-red-700 text-sm">{error}</p>}
+
+          {booked && (
+            <div className="bg-teal-50 border border-teal-200 rounded-2xl p-4">
+              <p className="font-semibold text-teal-900">Booked for {booked.patientName}</p>
+              <p className="text-sm text-teal-900 mt-1">
+                Position <b>#{booked.position}</b> · estimated wait <b>{booked.estimatedWaitMinutes} min</b>
+              </p>
+              <p className="text-xs text-teal-800 mt-1">Priority: {booked.priority}</p>
+            </div>
+          )}
+        </form>
+
+        {/* Queue list */}
+        <div className="bg-white rounded-3xl p-6 shadow-sm">
+          <h2 className="font-extrabold text-lg text-slate-900">Live queue</h2>
+          {queue.entries.length === 0 && <p className="text-sm text-slate-500 mt-3">The queue is empty.</p>}
+          <div className="mt-4 space-y-3">
+            {queue.entries.map((e) => (
+              <div
+                key={e.id}
+                className={`flex items-center gap-4 rounded-2xl border p-3 ${
+                  e.priority === "critical" ? "border-red-300 bg-red-50" : "border-slate-200"
+                }`}
+              >
+                <div className="grid place-items-center size-10 rounded-full bg-teal-700 text-white font-bold shrink-0">
+                  {e.status === "in-consult" ? "•" : e.position}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-slate-900 truncate">{role === "staff" ? e.patientName : e.patientName.charAt(0) + "•••••"}</p>
+                  <p className="text-xs text-slate-500 truncate">{role === "staff" ? e.reason : "Reason hidden"}</p>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {e.status === "in-consult" ? "In consultation" : `Wait: ~${e.estimatedWaitMinutes} min`}
+                  </p>
+                </div>
+                <div className="flex flex-col items-end gap-2">
+                  <span className={`text-xs font-semibold px-2 py-1 rounded-full uppercase ${PRIORITY[e.priority]}`}>
+                    {e.priority}
+                  </span>
+                  {role === "staff" && e.status === "waiting" && (
+                    <button onClick={() => setStatus(e.id, "in-consult")} className="text-xs font-semibold border border-slate-300 rounded-full px-3 py-1 hover:bg-slate-50">
+                      Start consult
+                    </button>
+                  )}
+                  {role === "staff" && e.status === "in-consult" && (
+                    <button onClick={() => setStatus(e.id, "done")} className="text-xs font-semibold border border-slate-300 rounded-full px-3 py-1 hover:bg-slate-50">
+                      Mark done
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500 mt-4">
+            Wait time is an estimate: patients ahead × {queue.averageConsultMinutes} minutes.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

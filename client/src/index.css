@@ -1,0 +1,53 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-cream: #f4efe6;
+  --color-teal-50: #eef5f1;
+  --color-teal-100: #d9e9e0;
+  --color-teal-200: #b4d3c3;
+  --color-teal-300: #86b7a0;
+  --color-teal-400: #4f9378;
+  --color-teal-500: #2f7a60;
+  --color-teal-600: #1f6650;
+  --color-teal-700: #17584a;
+  --color-teal-800: #124538;
+  --color-teal-900: #0d3329;
+}
+
+body {
+  background: var(--color-cream);
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.02em;
+}
+
+/* Animated heartbeat line */
+.ecg {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ecg 2.6s linear infinite;
+}
+@keyframes ecg {
+  to { stroke-dashoffset: 0; }
+}
+/* Live background blobs */
+.blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(70px);
+  opacity: 0.55;
+  animation: drift 18s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  from { transform: translate(0, 0) scale(1); }
+  to   { transform: translate(70px, -50px) scale(1.15); }
+}
+
+/* Respect users who turn animations off */
+@media (prefers-reduced-motion: reduce) {
+  .blob { animation: none; }
+  .ecg { animation: none; stroke-dashoffset: 0; }
+}
