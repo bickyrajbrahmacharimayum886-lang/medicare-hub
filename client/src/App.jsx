@@ -6,7 +6,7 @@ import Home from "./pages/Home.jsx";
 import ReportAnalyzer from "./pages/ReportAnalyzer.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Queue from "./pages/Queue.jsx";
-
+import PatientHistory from "./pages/PatientHistory.jsx";
 function StaffOnly() {
   const { setRole } = useRole();
   return (
@@ -82,6 +82,7 @@ export default function App() {
               <Route path="/reports" element={<ReportAnalyzer />} />
               <Route path="/dashboard" element={role === "staff" ? <Dashboard /> : <StaffOnly />} />
               <Route path="/queue" element={<Queue />} />
+<Route path="/patients/:id" element={role === "staff" ? <PatientHistory /> : <StaffOnly />} />
             </Routes>
           </motion.div>
         </AnimatePresence>

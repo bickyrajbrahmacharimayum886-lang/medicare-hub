@@ -119,7 +119,8 @@ const vitalsRouter = express.Router();
 vitalsRouter.get("/latest", (req, res) => {
   const rows = db
     .prepare(
-      `SELECT v.*, p.name FROM vitals v JOIN patients p ON p.id = v.patientId
+      `SELECT v.*, p.name, p.reportFlag, p.riskLevel
+       FROM vitals v JOIN patients p ON p.id = v.patientId
        WHERE v.id IN (SELECT MAX(id) FROM vitals GROUP BY patientId) ORDER BY p.id`
     )
     .all();
@@ -128,6 +129,7 @@ vitalsRouter.get("/latest", (req, res) => {
       patientId: v.patientId, name: v.name,
       heartRate: v.heartRate, spo2: v.spo2, systolic: v.systolic, diastolic: v.diastolic,
       temperature: v.temperature, status: v.status, timestamp: v.timestamp,
+      reportFlag: Boolean(v.reportFlag), riskLevel: v.riskLevel,
     }))
   );
 });
@@ -163,6 +165,12 @@ alertsRouter.get("/", (req, res) => {
 alertsRouter.post("/:id/acknowledge", (req, res) => {
   db.prepare("UPDATE alerts SET acknowledged = 1 WHERE id = ?").run(req.params.id);
   res.json({ ok: true });
+});
+alertsRouter.get("/patient/:patientId", (req, res) => {
+  const rows = db
+    .prepare("SELECT * FROM alerts WHERE patientId = ? ORDER BY id DESC LIMIT 50")
+    .all(req.params.patientId);
+  res.json(rows.map((a) => ({ ...a, acknowledged: Boolean(a.acknowledged) })));
 });
 
 // ---------- Thresholds routes ----------

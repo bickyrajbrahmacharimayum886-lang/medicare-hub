@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import {
@@ -115,7 +116,14 @@ export default function Dashboard() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="font-bold text-slate-900">{v.name}</h3>
+                  <div>
+  <h3 className="font-bold text-slate-900">{v.name}</h3>
+  {v.reportFlag && (
+    <span className="inline-block mt-1 text-[11px] font-semibold bg-orange-100 text-orange-800 rounded-full px-2 py-0.5">
+      Report flagged
+    </span>
+  )}
+</div>
                   <span className={`text-xs font-semibold px-2 py-1 rounded-full ${s.badge}`}>{s.label}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 mt-3">
@@ -160,7 +168,15 @@ export default function Dashboard() {
 
       {/* Chart */}
       <div className="bg-white rounded-3xl p-5 shadow-sm mt-5">
-        <h2 className="font-extrabold text-lg text-slate-900">Trend: {selectedName}</h2>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+  <h2 className="font-extrabold text-lg text-slate-900">Trend: {selectedName}</h2>
+  <Link
+    to={`/patients/${selected}`}
+    className="text-sm font-semibold text-teal-700 border border-teal-200 rounded-full px-4 py-1.5 hover:bg-teal-50 transition"
+  >
+    View full history
+  </Link>
+</div>
         <p className="text-xs text-slate-500">Click a patient card to change the chart.</p>
         <div className="h-60 mt-3">
           <ResponsiveContainer width="100%" height="100%">
