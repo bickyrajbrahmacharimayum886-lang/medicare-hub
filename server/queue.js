@@ -94,6 +94,7 @@ router.post("/book", requireAuth, (req, res) => {
 
   let patientId = null;
   let patientName = "";
+  let doctorId = null;
 
   if (req.user.role === "patient") {
     patientId = req.user.patientId;
@@ -116,6 +117,18 @@ router.post("/book", requireAuth, (req, res) => {
       if (!patientName) patientName = p.name;
     }
 
+    if (req.body?.doctorId) {
+      const requestedDoc = Number(req.body.doctorId);
+      if (!Number.isInteger(requestedDoc) || requestedDoc <= 0) {
+        return res.status(400).json({ error: "Invalid doctor ID." });
+      }
+      const doc = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'doctor'").get(requestedDoc);
+      if (!doc) {
+        return res.status(404).json({ error: "Selected doctor not found." });
+      }
+      doctorId = requestedDoc;
+    }
+
     if (!patientName) {
       return res.status(400).json({ error: "Patient name is required." });
     }
@@ -123,11 +136,42 @@ router.post("/book", requireAuth, (req, res) => {
 
   const priority = triage(rawReason, patientId);
   const info = db
-    .prepare("INSERT INTO queue (patientId, patientName, reason, priority) VALUES (?, ?, ?, ?)")
-    .run(patientId, patientName, rawReason, priority);
+    .prepare("INSERT INTO queue (patientId, doctorId, patientName, reason, priority) VALUES (?, ?, ?, ?, ?)")
+    .run(patientId, doctorId, patientName, rawReason, priority);
 
   const entry = buildQueue().entries.find((e) => e.id === Number(info.lastInsertRowid));
   res.status(201).json({ ...entry, isMine: req.user.role === "patient" });
+});
+
+// PATCH /api/queue/:id/assign  (Doctor-only)
+// Assigns or unassigns a doctor on a queue entry.
+router.patch("/:id/assign", requireAuth, requireRole("doctor"), (req, res) => {
+  const entryId = Number(req.params.id);
+  if (!Number.isInteger(entryId) || entryId <= 0) {
+    return res.status(400).json({ error: "Invalid queue entry ID." });
+  }
+
+  const exists = db.prepare("SELECT id FROM queue WHERE id = ?").get(entryId);
+  if (!exists) {
+    return res.status(404).json({ error: "Queue entry not found." });
+  }
+
+  let doctorId = null;
+  if (req.body?.doctorId !== null && req.body?.doctorId !== undefined && req.body?.doctorId !== "") {
+    const requestedDoc = Number(req.body.doctorId);
+    if (!Number.isInteger(requestedDoc) || requestedDoc <= 0) {
+      return res.status(400).json({ error: "Invalid doctor ID." });
+    }
+    const doc = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'doctor'").get(requestedDoc);
+    if (!doc) {
+      return res.status(404).json({ error: "Selected doctor not found." });
+    }
+    doctorId = requestedDoc;
+  }
+
+  db.prepare("UPDATE queue SET doctorId = ? WHERE id = ?").run(doctorId, entryId);
+  const entry = buildQueue().entries.find((e) => e.id === entryId);
+  res.json(entry || { id: entryId, doctorId });
 });
 
 // PATCH /api/queue/:id/status  (Doctor-only)

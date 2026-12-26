@@ -10,6 +10,7 @@ import authRouter from "./auth.js";
 import reportsRouter from "./reports.js";
 import vitalsRouter, { alertsRouter, thresholdsRouter } from "./vitals.js";
 import queueRouter from "./queue.js";
+import notesRouter from "./notes.js";
 import { getJwtSecret, requireAuth, requireRole } from "./middleware/auth.js";
 
 // Fail fast on startup if JWT_SECRET is missing or too short.
@@ -85,6 +86,7 @@ app.use("/api/vitals", vitalsRouter);
 app.use("/api/alerts", alertsRouter);
 app.use("/api/thresholds", thresholdsRouter);
 app.use("/api/queue", queueRouter);
+app.use("/api/notes", notesRouter);
 
 // Unknown /api routes return clean JSON 404 (Express 5 regex-safe mount)
 app.use("/api", (req, res) => {

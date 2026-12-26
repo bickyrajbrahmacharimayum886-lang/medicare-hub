@@ -3,10 +3,12 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import rateLimit from "express-rate-limit";
 import db from "./db.js";
+import { generateReadingForPatient } from "./vitals.js";
 import {
   clearAuthCookie,
   getSafeUserById,
   requireAuth,
+  requireRole,
   setAuthCookie,
   signAuthToken,
 } from "./middleware/auth.js";
@@ -124,6 +126,9 @@ router.post("/register", registerLimiter, async (req, res) => {
 
     const userId = createAccount();
     const user = getSafeUserById(userId);
+    if (user.role === "patient" && user.patientId) {
+      generateReadingForPatient(user.patientId);
+    }
     const token = signAuthToken(user);
     setAuthCookie(res, token);
 
@@ -182,6 +187,15 @@ router.post("/logout", (req, res) => {
 // Used by the React app on page load to restore the current logged-in session.
 router.get("/me", requireAuth, (req, res) => {
   res.json({ user: req.user });
+});
+
+// GET /api/auth/doctors (Doctor-only)
+// Returns safe doctor list so staff can assign a doctor to a queue entry.
+router.get("/doctors", requireAuth, requireRole("doctor"), (req, res) => {
+  const doctors = db
+    .prepare("SELECT id, name, email FROM users WHERE role = 'doctor' ORDER BY name")
+    .all();
+  res.json(doctors);
 });
 
 export default router;

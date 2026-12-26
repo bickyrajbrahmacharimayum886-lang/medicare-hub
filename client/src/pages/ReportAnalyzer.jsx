@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../AuthContext.jsx";
 
@@ -11,8 +12,9 @@ const STATUS_STYLES = {
 
 export default function ReportAnalyzer() {
   const { user, isDoctor } = useAuth();
+  const [searchParams] = useSearchParams();
   const [patients, setPatients] = useState([]);
-  const [patientId, setPatientId] = useState("");
+  const [patientId, setPatientId] = useState(() => searchParams.get("patientId") || "");
   const [file, setFile] = useState(null);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);

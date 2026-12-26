@@ -99,6 +99,21 @@ function evaluate(patientId, r) {
   return status;
 }
 
+// Immediately create one simulated reading for a newly registered patient
+// so their Patient Dashboard isn't blank for the first 4 seconds.
+export function generateReadingForPatient(patientId) {
+  try {
+    const r = nextReading(patientId);
+    lastReading[patientId] = r;
+    const status = evaluate(patientId, r);
+    db.prepare(
+      "INSERT INTO vitals (patientId, heartRate, spo2, systolic, diastolic, temperature, status, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(patientId, r.heartRate, r.spo2, r.systolic, r.diastolic, r.temperature, status, new Date().toISOString());
+  } catch (err) {
+    console.error("Seed vital error:", err.message);
+  }
+}
+
 // Simulated vital-sign generator (runs every 4 seconds)
 function tick() {
   try {

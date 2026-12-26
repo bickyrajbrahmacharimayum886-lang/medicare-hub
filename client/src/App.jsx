@@ -9,6 +9,7 @@ import ReportAnalyzer from "./pages/ReportAnalyzer.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Queue from "./pages/Queue.jsx";
 import PatientHistory from "./pages/PatientHistory.jsx";
+import PatientDashboard from "./pages/PatientDashboard.jsx";
 
 const navClass = ({ isActive }) =>
   `px-4 py-2 rounded-full text-sm font-semibold transition ${
@@ -37,6 +38,7 @@ export default function App() {
           </Link>
 
           <NavLink to="/" end className={navClass}>Home</NavLink>
+          {user && !isDoctor && <NavLink to="/my-health" className={navClass}>My Health</NavLink>}
           {user && <NavLink to="/reports" className={navClass}>Report Analyzer</NavLink>}
           {isDoctor && <NavLink to="/dashboard" className={navClass}>Monitoring</NavLink>}
           {user && <NavLink to="/queue" className={navClass}>Queue</NavLink>}
@@ -90,6 +92,14 @@ export default function App() {
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<AuthPage key="login" initialMode="login" />} />
               <Route path="/register" element={<AuthPage key="register" initialMode="register" />} />
+              <Route
+                path="/my-health"
+                element={
+                  <ProtectedRoute roles={["patient"]}>
+                    <PatientDashboard />
+                  </ProtectedRoute>
+                }
+              />
               <Route
                 path="/reports"
                 element={

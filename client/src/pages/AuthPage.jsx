@@ -21,7 +21,7 @@ export default function AuthPage({ initialMode = "login" }) {
 
   // If already logged in, send them to their home destination.
   if (user) {
-    return <Navigate to={user.role === "doctor" ? "/dashboard" : "/reports"} replace />;
+    return <Navigate to={user.role === "doctor" ? "/dashboard" : "/my-health"} replace />;
   }
 
   const from = location.state?.from;
@@ -62,7 +62,7 @@ export default function AuthPage({ initialMode = "login" }) {
         });
       }
 
-      const fallback = signedInUser.role === "doctor" ? "/dashboard" : "/reports";
+      const fallback = signedInUser.role === "doctor" ? "/dashboard" : "/my-health";
       navigate(from || fallback, { replace: true });
     } catch (err) {
       setError(err.response?.data?.error || "Could not complete request. Is the server running?");

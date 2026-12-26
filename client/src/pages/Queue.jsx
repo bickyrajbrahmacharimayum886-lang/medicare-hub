@@ -12,7 +12,9 @@ export default function Queue() {
   const { user, isDoctor } = useAuth();
   const [queue, setQueue] = useState({ entries: [], currentWaitMinutes: 0, averageConsultMinutes: 10 });
   const [patients, setPatients] = useState([]);
+  const [doctors, setDoctors] = useState([]);
   const [patientId, setPatientId] = useState("");
+  const [doctorId, setDoctorId] = useState("");
   const [name, setName] = useState("");
   const [reason, setReason] = useState("");
   const [booked, setBooked] = useState(null);
@@ -32,6 +34,7 @@ export default function Queue() {
   useEffect(() => {
     if (isDoctor) {
       axios.get("/api/patients").then((r) => setPatients(r.data)).catch(() => {});
+      axios.get("/api/auth/doctors").then((r) => setDoctors(r.data)).catch(() => {});
     }
     load();
     const timer = setInterval(load, 3000);
@@ -51,7 +54,12 @@ export default function Queue() {
     setSaving(true);
     try {
       const payload = isDoctor
-        ? { patientId: patientId || undefined, patientName: name, reason }
+        ? {
+            patientId: patientId || undefined,
+            doctorId: doctorId || undefined,
+            patientName: name,
+            reason,
+          }
         : { reason };
       const { data } = await axios.post("/api/queue/book", payload);
       setBooked(data);
@@ -70,6 +78,17 @@ export default function Queue() {
       load();
     } catch (err) {
       setError(err.response?.data?.error || "Could not update queue status.");
+    }
+  }
+
+  async function assignDoctor(entryId, nextDoctorId) {
+    try {
+      await axios.patch(`/api/queue/${entryId}/assign`, {
+        doctorId: nextDoctorId ? Number(nextDoctorId) : null,
+      });
+      load();
+    } catch (err) {
+      setError(err.response?.data?.error || "Could not assign doctor.");
     }
   }
 
@@ -126,6 +145,23 @@ export default function Queue() {
                   className="border border-slate-300 rounded-xl px-3 py-2 w-full"
                   placeholder="Full name"
                 />
+              </div>
+
+              <div>
+                <label htmlFor="queue-doctor" className="block text-sm font-medium mb-1">
+                  Assign doctor (optional)
+                </label>
+                <select
+                  id="queue-doctor"
+                  value={doctorId}
+                  onChange={(e) => setDoctorId(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 w-full"
+                >
+                  <option value="">Unassigned</option>
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
               </div>
             </>
           ) : (
@@ -206,7 +242,23 @@ export default function Queue() {
                     </p>
                     <p className="text-xs text-slate-600 mt-0.5">
                       {e.status === "in-consult" ? "In consultation" : `Wait: ~${e.estimatedWaitMinutes} min`}
+                      {showDetails && e.doctorName ? ` · Doctor: ${e.doctorName}` : ""}
                     </p>
+                    {isDoctor && (
+                      <div className="mt-1.5">
+                        <select
+                          aria-label={`Assign doctor for ${e.patientName}`}
+                          value={e.doctorId || ""}
+                          onChange={(ev) => assignDoctor(e.id, ev.target.value)}
+                          className="text-xs border border-slate-200 rounded-full px-2.5 py-1 bg-white"
+                        >
+                          <option value="">Unassigned</option>
+                          {doctors.map((d) => (
+                            <option key={d.id} value={d.id}>{d.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-col items-end gap-2">
                     <span className={`text-xs font-semibold px-2 py-1 rounded-full uppercase ${PRIORITY[e.priority]}`}>

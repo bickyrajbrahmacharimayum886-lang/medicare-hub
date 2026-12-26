@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import axios from "axios";
+import { useAuth } from "../AuthContext.jsx";
 
 // SQLite timestamps are UTC without a "Z"
-const when = (s) => (s ? new Date(s.replace(" ", "T") + "Z").toLocaleString() : "");
+const when = (s) => {
+  if (!s) return "";
+  const iso = s.includes("T") ? s : s.replace(" ", "T") + "Z";
+  return new Date(iso).toLocaleString();
+};
 
 const RISK = {
   normal: "bg-green-100 text-green-800",
@@ -27,40 +32,87 @@ const METRIC_LABEL = {
 
 export default function PatientHistory() {
   const { id } = useParams();
+  const { user } = useAuth();
   const [patient, setPatient] = useState(null);
   const [reports, setReports] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [noteText, setNoteText] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState("");
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  const load = useCallback(() => {
     Promise.all([
       axios.get(`/api/patients/${id}`),
       axios.get(`/api/reports?patientId=${id}`),
       axios.get(`/api/alerts/patient/${id}`),
+      axios.get(`/api/notes?patientId=${id}`),
     ])
-      .then(([p, r, a]) => {
+      .then(([p, r, a, n]) => {
         setPatient(p.data);
         setReports(r.data);
         setAlerts(a.data);
+        setNotes(n.data);
+        setError("");
       })
       .catch(() => setError("Could not load this patient. Is the server running?"));
   }, [id]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function addNote(e) {
+    e.preventDefault();
+    setNoteError("");
+    if (noteText.trim().length < 2) {
+      setNoteError("Please write a note first.");
+      return;
+    }
+    setSavingNote(true);
+    try {
+      const { data } = await axios.post("/api/notes", {
+        patientId: Number(id),
+        text: noteText.trim(),
+      });
+      setNotes((prev) => [data, ...prev]);
+      setNoteText("");
+    } catch (err) {
+      setNoteError(err.response?.data?.error || "Could not save note.");
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  async function deleteNote(noteId) {
+    try {
+      await axios.delete(`/api/notes/${noteId}`);
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      setNoteError(err.response?.data?.error || "Could not delete note.");
+    }
+  }
+
   if (error) return <p className="text-red-700">{error}</p>;
-  if (!patient) return <p className="text-slate-600">Loading...</p>;
+  if (!patient) return <p className="text-slate-600">Loading patient record...</p>;
 
   return (
-    <div>
+    <div className="space-y-5">
       <Link to="/dashboard" className="text-sm font-semibold text-teal-700 hover:underline">
         ← Back to Monitoring
       </Link>
 
-      <div className="bg-white rounded-3xl p-6 shadow-sm mt-4 flex items-center justify-between flex-wrap gap-3">
+      <div className="bg-white rounded-3xl p-6 shadow-sm flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-3xl font-extrabold text-teal-800">{patient.name}</h1>
-          <p className="text-slate-600 text-sm mt-1">Age {patient.age} · Patient ID {patient.id}</p>
+          <p className="text-slate-600 text-sm mt-1">
+            {patient.age != null ? `Age ${patient.age}` : "Age not set"}
+            {patient.sex && patient.sex !== "unspecified" ? ` · ${patient.sex}` : ""}
+            {` · Patient ID ${patient.id}`}
+          </p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
           <span className={`text-xs font-semibold px-3 py-1 rounded-full uppercase ${RISK[patient.riskLevel] || RISK.normal}`}>
             Risk: {patient.riskLevel}
           </span>
@@ -69,10 +121,76 @@ export default function PatientHistory() {
               Report flagged
             </span>
           )}
+          <Link
+            to={`/reports?patientId=${patient.id}`}
+            className="text-xs font-semibold bg-teal-700 text-white px-4 py-1.5 rounded-full hover:bg-teal-800 transition"
+          >
+            + Upload report
+          </Link>
         </div>
       </div>
 
-      <div className="grid gap-5 mt-5 lg:grid-cols-2">
+      {/* Doctor notes (private to doctors) */}
+      <section className="bg-white rounded-3xl p-6 shadow-sm">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="font-extrabold text-lg text-slate-900">Doctor notes</h2>
+          <span className="text-[11px] font-semibold bg-teal-50 text-teal-800 px-3 py-1 rounded-full">
+            Private to doctors
+          </span>
+        </div>
+
+        <form onSubmit={addNote} className="mt-4 space-y-2.5">
+          <label htmlFor="doctor-note-input" className="sr-only">
+            Add a clinical note
+          </label>
+          <textarea
+            id="doctor-note-input"
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            rows={3}
+            placeholder={`Write a clinical note about ${patient.name}...`}
+            className="border border-slate-300 rounded-2xl px-4 py-2.5 w-full text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+          />
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="submit"
+              disabled={savingNote}
+              className="bg-teal-700 text-white text-sm font-semibold px-5 py-2 rounded-full hover:bg-teal-800 transition disabled:opacity-60"
+            >
+              {savingNote ? "Saving..." : "Add note"}
+            </button>
+            {noteError && <p className="text-xs text-red-700">{noteError}</p>}
+          </div>
+        </form>
+
+        <div className="mt-5 space-y-3">
+          {notes.length === 0 ? (
+            <p className="text-sm text-slate-500">No notes added for this patient yet.</p>
+          ) : (
+            notes.map((n) => (
+              <div key={n.id} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-teal-900">
+                    {n.doctorName}{" "}
+                    <span className="font-normal text-slate-500">· {when(n.createdAt)}</span>
+                  </p>
+                  {n.doctorId === user?.id && (
+                    <button
+                      onClick={() => deleteNote(n.id)}
+                      className="text-xs font-semibold text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+                <p className="text-sm text-slate-800 mt-1.5 whitespace-pre-wrap">{n.text}</p>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
         {/* Reports */}
         <div className="bg-white rounded-3xl p-6 shadow-sm h-fit">
           <h2 className="font-extrabold text-lg text-slate-900">Past reports</h2>

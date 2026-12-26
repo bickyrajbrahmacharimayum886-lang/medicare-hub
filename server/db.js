@@ -99,6 +99,17 @@ db.exec(`
     FOREIGN KEY (patientId) REFERENCES patients(id) ON DELETE SET NULL,
     FOREIGN KEY (doctorId) REFERENCES users(id) ON DELETE SET NULL
   );
+
+  -- Internal clinical notes written by doctors about a patient.
+  CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patientId INTEGER NOT NULL,
+    doctorId INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (patientId) REFERENCES patients(id) ON DELETE CASCADE,
+    FOREIGN KEY (doctorId) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 // Upgrade older databases created before these columns existed.
