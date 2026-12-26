@@ -116,32 +116,64 @@ export default function ReportAnalyzer() {
 
       {report && (
         <div className="mt-6">
-          <div className="bg-teal-50 border border-teal-200 rounded-3xl p-5 flex items-center justify-between flex-wrap gap-2">
-            <p className="font-semibold text-teal-900">{report.summary}</p>
-            <span className="text-xs font-semibold bg-white border border-teal-200 text-teal-800 px-3 py-1 rounded-full">
-              Mode: {report.mode}
-            </span>
+          <div className="bg-teal-50 border border-teal-200 rounded-3xl p-5 space-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <p className="font-semibold text-teal-900">{report.summary}</p>
+              <div className="flex gap-2 flex-wrap">
+                {report.sexUsedForRanges && report.sexUsedForRanges !== "unspecified" && (
+                  <span className="text-xs font-semibold bg-white border border-teal-200 text-teal-800 px-3 py-1 rounded-full capitalize">
+                    Ranges: {report.sexUsedForRanges}
+                  </span>
+                )}
+                <span className="text-xs font-semibold bg-white border border-teal-200 text-teal-800 px-3 py-1 rounded-full">
+                  Mode: {report.mode}
+                </span>
+              </div>
+            </div>
+            {report.friendlyOverview && (
+              <p className="text-sm text-teal-900/90 border-t border-teal-200/70 pt-2">
+                {report.friendlyOverview}
+              </p>
+            )}
           </div>
 
           <div className="grid gap-3 mt-4">
             {report.results.map((r) => (
               <div key={r.name} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h3 className="font-semibold">{r.name}</h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-semibold">{r.name}</h3>
+                    {r.category && (
+                      <span className="text-[11px] font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
+                        {r.category}
+                      </span>
+                    )}
+                  </div>
                   <span className={`text-xs font-semibold px-2.5 py-1 rounded-full uppercase ${STATUS_STYLES[r.status]}`}>
                     {r.status}
                   </span>
                 </div>
                 <p className="text-sm mt-1">
                   <span className="font-medium">{r.value} {r.unit}</span>
-                  <span className="text-slate-500"> (normal: {r.normalRange})</span>
+                  <span className="text-slate-500">
+                    {" "}
+                    (normal: {r.normalRange}
+                    {r.rangeBasis && r.rangeBasis !== "general adult" ? `, ${r.rangeBasis}` : ""})
+                  </span>
+                  {r.convertedFrom && (
+                    <span className="ml-2 text-xs text-teal-700">
+                      converted from {r.convertedFrom}
+                    </span>
+                  )}
                 </p>
                 <p className="text-sm text-slate-600 mt-2">{r.explanation}</p>
               </div>
             ))}
           </div>
 
-          <p className="text-xs text-slate-500 mt-4">{report.disclaimer}</p>
+          <p className="text-xs text-slate-500 mt-4 bg-white/70 border border-slate-200 rounded-2xl px-4 py-3">
+            {report.disclaimer}
+          </p>
         </div>
       )}
     </div>

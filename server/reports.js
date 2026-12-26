@@ -3,6 +3,8 @@ import multer from "multer";
 import pdf from "pdf-parse/lib/pdf-parse.js";
 import db from "./db.js";
 import { requireAuth } from "./middleware/auth.js";
+import { analyzeReportText, REPORT_DISCLAIMER } from "./services/reportEngine.js";
+import { generateFriendlySummary } from "./services/reportSummaryProvider.js";
 
 const router = express.Router();
 const upload = multer({
@@ -17,128 +19,13 @@ const upload = multer({
   },
 });
 
-// Each test: aliases to search for, normal range, and plain-language explanations
-// (Phase 3 will expand this into a 40-60 test external referenceRanges file.)
-const TESTS = [
-  {
-    name: "Hemoglobin", unit: "g/dL", min: 12.0, max: 15.5,
-    aliases: ["hemoglobin", "haemoglobin", "hb"],
-    info: "Hemoglobin carries oxygen in your blood.",
-    low: "A low value can cause tiredness and breathlessness, and may point to anemia.",
-    high: "A high value can be linked to dehydration or low oxygen levels.",
-  },
-  {
-    name: "WBC (White Blood Cells)", unit: "cells/uL", min: 4000, max: 11000,
-    aliases: ["wbc", "white blood cell count", "white blood cells", "total leucocyte count", "tlc"],
-    scale: true,
-    info: "White blood cells help your body fight infection.",
-    low: "A low count can mean a weaker defence against infections.",
-    high: "A high count often appears with infection or inflammation.",
-  },
-  {
-    name: "Platelets", unit: "cells/uL", min: 150000, max: 450000,
-    aliases: ["platelet count", "platelets", "plt"],
-    scale: true,
-    info: "Platelets help your blood clot after an injury.",
-    low: "A low count can cause easy bruising or bleeding.",
-    high: "A high count can raise the chance of unwanted clots.",
-  },
-  {
-    name: "Fasting Glucose", unit: "mg/dL", min: 70, max: 100,
-    aliases: ["fasting glucose", "fasting blood sugar", "fbs", "glucose"],
-    info: "Glucose is the sugar your body uses for energy.",
-    low: "A low value can cause dizziness and shakiness.",
-    high: "A high value can suggest pre-diabetes or diabetes.",
-  },
-  {
-    name: "Total Cholesterol", unit: "mg/dL", min: 0, max: 200,
-    aliases: ["total cholesterol"],
-    info: "Cholesterol is a fatty substance in your blood.",
-    low: "A low value is usually not a concern.",
-    high: "A high value can raise the risk of heart disease over time.",
-  },
-  {
-    name: "LDL Cholesterol", unit: "mg/dL", min: 0, max: 100,
-    aliases: ["ldl cholesterol", "ldl"],
-    info: "LDL is often called the 'bad' cholesterol.",
-    low: "A low value is usually good.",
-    high: "A high value can build up in blood vessels and raise heart risk.",
-  },
-  {
-    name: "HDL Cholesterol", unit: "mg/dL", min: 40, max: 100,
-    aliases: ["hdl cholesterol", "hdl"],
-    info: "HDL is often called the 'good' cholesterol.",
-    low: "A low value means less protection for your heart.",
-    high: "A high value is generally considered protective.",
-  },
-  {
-    name: "Triglycerides", unit: "mg/dL", min: 0, max: 150,
-    aliases: ["triglycerides"],
-    info: "Triglycerides are a type of fat in your blood.",
-    low: "A low value is usually not a concern.",
-    high: "A high value can raise the risk of heart disease and pancreatitis.",
-  },
-  {
-    name: "Creatinine", unit: "mg/dL", min: 0.6, max: 1.3,
-    aliases: ["serum creatinine", "creatinine"],
-    info: "Creatinine is a waste product that your kidneys filter out.",
-    low: "A low value is usually not a concern.",
-    high: "A high value can suggest the kidneys are not filtering well.",
-  },
-];
-
-function findValue(text, test) {
-  for (const alias of test.aliases) {
-    const pattern = alias.replace(/ /g, "\\s*");
-    const re = new RegExp(`\\b${pattern}(?![a-z])[^0-9]{0,30}(\\d[\\d,]*(?:\\.\\d+)?)`, "i");
-    const m = text.match(re);
-    if (m) {
-      let v = parseFloat(m[1].replace(/,/g, ""));
-      if (test.scale && v < 1000) v *= 1000;
-      return v;
-    }
-  }
-  return null;
-}
-
-function getStatus(value, test) {
-  if (value < test.min) return value < test.min * 0.8 ? "critical" : "low";
-  if (value > test.max) return value > test.max * 1.5 ? "critical" : "high";
-  return "normal";
-}
-
-function analyzeText(text) {
-  const results = [];
-  for (const t of TESTS) {
-    const value = findValue(text, t);
-    if (value === null) continue;
-    const status = getStatus(value, t);
-    let explanation = t.info;
-    if (status === "low" || (status === "critical" && value < t.min)) {
-      explanation += " " + t.low;
-    } else if (status === "high" || status === "critical") {
-      explanation += " " + t.high;
-    } else {
-      explanation += " Your value is within the normal range.";
-    }
-    results.push({
-      name: t.name,
-      value,
-      unit: t.unit,
-      normalRange: `${t.min} - ${t.max}`,
-      status,
-      explanation,
-    });
-  }
-  return results;
-}
-
 // POST /api/reports/analyze  (PDF file or pasted text)
 // - Patients: ALWAYS attached to their own patientId (cannot upload for someone else).
 // - Doctors: may choose a patientId (validated to exist in the database).
 router.post("/analyze", requireAuth, upload.single("file"), async (req, res) => {
   try {
     let patientId = null;
+    let patientSex = "unspecified";
 
     if (req.user.role === "patient") {
       // Server enforces ownership — ignore any patientId sent by the client.
@@ -146,16 +33,19 @@ router.post("/analyze", requireAuth, upload.single("file"), async (req, res) => 
       if (!patientId) {
         return res.status(400).json({ error: "No patient record is linked to your account." });
       }
+      const p = db.prepare("SELECT sex FROM patients WHERE id = ?").get(patientId);
+      if (p?.sex) patientSex = p.sex;
     } else if (req.body?.patientId) {
       const requestedId = Number(req.body.patientId);
       if (!Number.isInteger(requestedId) || requestedId <= 0) {
         return res.status(400).json({ error: "Invalid patient ID." });
       }
-      const exists = db.prepare("SELECT id FROM patients WHERE id = ?").get(requestedId);
+      const exists = db.prepare("SELECT id, sex FROM patients WHERE id = ?").get(requestedId);
       if (!exists) {
         return res.status(404).json({ error: "Selected patient not found." });
       }
       patientId = requestedId;
+      if (exists.sex) patientSex = exists.sex;
     }
 
     let text = typeof req.body?.text === "string" ? req.body.text : "";
@@ -169,7 +59,7 @@ router.post("/analyze", requireAuth, upload.single("file"), async (req, res) => 
       });
     }
 
-    const results = analyzeText(text);
+    const results = analyzeReportText(text, { sex: patientSex });
     if (results.length === 0) {
       return res.status(400).json({
         error: "No known lab values found in this report.",
@@ -177,7 +67,7 @@ router.post("/analyze", requireAuth, upload.single("file"), async (req, res) => 
     }
 
     const abnormalCount = results.filter((r) => r.status !== "normal").length;
-    const summary = `${abnormalCount} of ${results.length} values are outside the normal range.`;
+    const { summary, summaryProvider, friendlyOverview } = await generateFriendlySummary(results);
 
     const info = db
       .prepare(
@@ -196,10 +86,14 @@ router.post("/analyze", requireAuth, upload.single("file"), async (req, res) => 
       reportId: Number(info.lastInsertRowid),
       patientId,
       mode: "rules",
+      summaryProvider,
       summary,
+      friendlyOverview,
       abnormalCount,
+      totalTests: results.length,
+      sexUsedForRanges: patientSex,
       results,
-      disclaimer: "This is not medical advice. Please consult a doctor.",
+      disclaimer: REPORT_DISCLAIMER,
     });
   } catch (err) {
     console.error("Report analyze error:", err.message);
