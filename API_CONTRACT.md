@@ -149,6 +149,9 @@ Response (`200`):
 ### `GET /api/reports?patientId=1` *(requireAuth; doctor = any/all, patient = own only)*
 Returns array of saved reports (`403` if a patient passes another patient's `patientId`).
 
+### `GET /api/reports/:id/pdf` *(requireAuth; doctor = any, patient = own only)*
+Streams a downloadable `application/pdf` summary (`medicare-report-<id>.pdf`) containing the report header, summary, detailed test values, statuses, explanations, and medical disclaimer. Returns `403` if a patient attempts to download another patient's report.
+
 ---
 
 ## Vitals, Alerts & Thresholds

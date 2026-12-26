@@ -124,7 +124,7 @@ export default function ReportAnalyzer() {
           <div className="bg-teal-50 border border-teal-200 rounded-3xl p-5 space-y-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <p className="font-semibold text-teal-900">{report.summary}</p>
-              <div className="flex gap-2 flex-wrap">
+              <div className="flex gap-2 flex-wrap items-center">
                 {report.sexUsedForRanges && report.sexUsedForRanges !== "unspecified" && (
                   <span className="text-xs font-semibold bg-white border border-teal-200 text-teal-800 px-3 py-1 rounded-full capitalize">
                     Ranges: {report.sexUsedForRanges}
@@ -133,6 +133,13 @@ export default function ReportAnalyzer() {
                 <span className="text-xs font-semibold bg-white border border-teal-200 text-teal-800 px-3 py-1 rounded-full">
                   Mode: {report.mode}
                 </span>
+                <a
+                  href={`/api/reports/${report.reportId}/pdf`}
+                  download={`medicare-report-${report.reportId}.pdf`}
+                  className="text-xs font-semibold bg-teal-700 text-white px-3.5 py-1.5 rounded-full hover:bg-teal-800 transition"
+                >
+                  Download PDF
+                </a>
               </div>
             </div>
             {report.friendlyOverview && (

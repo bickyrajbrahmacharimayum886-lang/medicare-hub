@@ -1,6 +1,9 @@
 // Load environment variables from server/.env BEFORE any other module reads process.env
 import "dotenv/config";
 
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -13,8 +16,10 @@ import queueRouter from "./queue.js";
 import notesRouter from "./notes.js";
 import { getJwtSecret, requireAuth, requireRole } from "./middleware/auth.js";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 // Fail fast on startup if JWT_SECRET is missing or too short.
-// That way we catch misconfiguration immediately instead of failing on the first login.
 try {
   getJwtSecret();
 } catch (err) {
@@ -24,8 +29,21 @@ try {
 
 const app = express();
 
-// Security headers (sets safe defaults like X-Content-Type-Options, X-Frame-Options, etc.)
-app.use(helmet());
+// Security headers (allows Google Fonts when serving the built React client).
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com"],
+        imgSrc: ["'self'", "data:"],
+        scriptSrc: ["'self'"],
+        connectSrc: ["'self'"],
+      },
+    },
+  })
+);
 
 // Allow requests from the frontend dev server (with cookies enabled).
 app.use(
@@ -55,17 +73,15 @@ app.get("/api/summary", (req, res) => {
   });
 });
 
-// Authentication routes (register, login, logout, me)
+// Authentication routes (register, login, logout, me, doctors)
 app.use("/api/auth", authRouter);
 
 // Patient records:
-// - Listing all patients is doctor-only.
 app.get("/api/patients", requireAuth, requireRole("doctor"), (req, res) => {
   const patients = db.prepare("SELECT * FROM patients ORDER BY id").all();
   res.json(patients.map((p) => ({ ...p, reportFlag: Boolean(p.reportFlag) })));
 });
 
-// - Viewing a single patient: doctors can view anyone; patients can view ONLY themselves.
 app.get("/api/patients/:id", requireAuth, (req, res) => {
   const targetId = Number(req.params.id);
   if (!Number.isInteger(targetId) || targetId <= 0) {
@@ -80,7 +96,7 @@ app.get("/api/patients/:id", requireAuth, (req, res) => {
   res.json({ ...p, reportFlag: Boolean(p.reportFlag) });
 });
 
-// Protected feature routers (each route enforces requireAuth + role/ownership checks)
+// Protected feature routers
 app.use("/api/reports", reportsRouter);
 app.use("/api/vitals", vitalsRouter);
 app.use("/api/alerts", alertsRouter);
@@ -88,10 +104,20 @@ app.use("/api/thresholds", thresholdsRouter);
 app.use("/api/queue", queueRouter);
 app.use("/api/notes", notesRouter);
 
-// Unknown /api routes return clean JSON 404 (Express 5 regex-safe mount)
+// Unknown /api routes return clean JSON 404
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "API route not found." });
 });
+
+// Optional single-service production serving: if client/dist exists, serve the React app.
+// Express 5 uses "/{*splat}" instead of "*" for wildcard catch-all routes.
+const clientDist = path.join(__dirname, "..", "client", "dist");
+if (fs.existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+  app.get("/{*splat}", (req, res) => {
+    res.sendFile(path.join(clientDist, "index.html"));
+  });
+}
 
 // Global error handler — never leaks stack traces to clients
 app.use((err, req, res, next) => {
@@ -108,4 +134,7 @@ app.use((err, req, res, next) => {
 const PORT = Number(process.env.PORT) || 5000;
 app.listen(PORT, () => {
   console.log(`MediCare Hub server running on http://localhost:${PORT}`);
+  if (fs.existsSync(clientDist)) {
+    console.log(`Serving built client from ${clientDist}`);
+  }
 });

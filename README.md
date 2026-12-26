@@ -285,6 +285,17 @@ npm run reset-db
 
 *(Stop the server before running `npm run reset-db` so SQLite does not hold a file lock on Windows.)*
 
+### Single-Service Deployment (e.g. Render)
+
+When `client/dist` exists, Express automatically serves the built React app and handles client-side routes using Express 5's `/{*splat}` wildcard fallback:
+
+- **Build command:** `npm --prefix client install && npm --prefix client run build && npm --prefix server install` *(on Linux hosts like Render; on Windows run one command per line)*
+- **Start command:** `npm --prefix server start`
+- **Environment variables:** set `NODE_ENV=production`, `JWT_SECRET`, and `DOCTOR_SIGNUP_CODE` in the hosting dashboard (`PORT` is injected automatically by Render).
+- **Free-tier limits to know:**
+  - Free services **sleep** after inactivity, so the first request can take 30–60 seconds to wake up.
+  - Free disks are **ephemeral** — `server/medicare.db` resets whenever the service restarts or redeploys (suitable for demos only; use PostgreSQL for persistent production data).
+
 ---
 
 ## Environment Variables (`server/.env`)
@@ -328,6 +339,7 @@ Full request/response examples are in [API_CONTRACT.md](./API_CONTRACT.md).
 | `GET /api/patients/:id` | Doctor or owning Patient | View single patient record |
 | `POST /api/reports/analyze` | Any logged-in | Analyze PDF or text (patients always save to own ID) |
 | `GET /api/reports` | Doctor or owning Patient | List reports (`?patientId=` restricted for patients) |
+| `GET /api/reports/:id/pdf` | Doctor or owning Patient | Download branded PDF summary of a saved report |
 | `GET /api/vitals/latest` | Doctor only | Latest simulated vitals for all patients |
 | `GET /api/vitals/me` | Patient | Own latest simulated vitals |
 | `GET /api/vitals/:id/history` | Doctor or owning Patient | Vitals time series (capped at 200) |

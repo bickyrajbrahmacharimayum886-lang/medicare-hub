@@ -349,6 +349,13 @@ export default function PatientDashboard() {
                     <span className="block text-xs text-slate-500 mt-0.5">{when(r.createdAt)}</span>
                   </summary>
                   <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
+                    <a
+                      href={`/api/reports/${r.id}/pdf`}
+                      download={`medicare-report-${r.id}.pdf`}
+                      className="inline-block text-xs font-semibold text-teal-800 border border-teal-200 bg-teal-50 px-3 py-1 rounded-full hover:bg-teal-100 transition"
+                    >
+                      Download PDF summary
+                    </a>
                     {r.results.map((x) => (
                       <div key={x.name} className="text-sm">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
