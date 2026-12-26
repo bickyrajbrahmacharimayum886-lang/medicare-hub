@@ -1,38 +1,48 @@
-import queueRouter from "./queue.js";
-import vitalsRouter, { alertsRouter, thresholdsRouter } from "./vitals.js";
-import reportsRouter from "./reports.js";
+// Load environment variables from server/.env BEFORE any other module reads process.env
+import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
+import cookieParser from "cookie-parser";
 import db from "./db.js";
+import authRouter from "./auth.js";
+import reportsRouter from "./reports.js";
+import vitalsRouter, { alertsRouter, thresholdsRouter } from "./vitals.js";
+import queueRouter from "./queue.js";
+import { getJwtSecret, requireAuth, requireRole } from "./middleware/auth.js";
+
+// Fail fast on startup if JWT_SECRET is missing or too short.
+// That way we catch misconfiguration immediately instead of failing on the first login.
+try {
+  getJwtSecret();
+} catch (err) {
+  console.error(`\n[Startup Error] ${err.message}\n`);
+  process.exit(1);
+}
 
 const app = express();
-app.use(cors());
-app.use(express.json());
 
-// Quick check that the server is alive
+// Security headers (sets safe defaults like X-Content-Type-Options, X-Frame-Options, etc.)
+app.use(helmet());
+
+// Allow requests from the frontend dev server (with cookies enabled).
+app.use(
+  cors({
+    origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
+
+// Public health check
 app.get("/api/health", (req, res) => {
   res.json({ ok: true });
 });
 
-// Patients (shared record used by all three modules)
-app.get("/api/patients", (req, res) => {
-  const patients = db.prepare("SELECT * FROM patients").all();
-  res.json(
-    patients.map((p) => ({ ...p, reportFlag: Boolean(p.reportFlag) }))
-  );
-});
-
-app.get("/api/patients/:id", (req, res) => {
-  const p = db.prepare("SELECT * FROM patients WHERE id = ?").get(req.params.id);
-  if (!p) return res.status(404).json({ error: "Patient not found" });
-  res.json({ ...p, reportFlag: Boolean(p.reportFlag) });
-});
-app.use("/api/reports", reportsRouter);
-app.use("/api/vitals", vitalsRouter);
-app.use("/api/alerts", alertsRouter);
-app.use("/api/thresholds", thresholdsRouter);
-
-// Live numbers for the home page cards
+// Public live numbers for the home page (aggregate counts ONLY — no personal data!)
 app.get("/api/summary", (req, res) => {
   const waiting = db.prepare("SELECT COUNT(*) AS c FROM queue WHERE status = 'waiting'").get().c;
   res.json({
@@ -40,10 +50,60 @@ app.get("/api/summary", (req, res) => {
     currentWaitMinutes: waiting * 10,
     reportsAnalyzed: db.prepare("SELECT COUNT(*) AS c FROM reports").get().c,
     patientsWaiting: waiting,
+    patientCount: db.prepare("SELECT COUNT(*) AS c FROM patients").get().c,
   });
 });
+
+// Authentication routes (register, login, logout, me)
+app.use("/api/auth", authRouter);
+
+// Patient records:
+// - Listing all patients is doctor-only.
+app.get("/api/patients", requireAuth, requireRole("doctor"), (req, res) => {
+  const patients = db.prepare("SELECT * FROM patients ORDER BY id").all();
+  res.json(patients.map((p) => ({ ...p, reportFlag: Boolean(p.reportFlag) })));
+});
+
+// - Viewing a single patient: doctors can view anyone; patients can view ONLY themselves.
+app.get("/api/patients/:id", requireAuth, (req, res) => {
+  const targetId = Number(req.params.id);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: "Invalid patient ID." });
+  }
+  if (req.user.role !== "doctor" && req.user.patientId !== targetId) {
+    return res.status(403).json({ error: "You can only view your own patient record." });
+  }
+
+  const p = db.prepare("SELECT * FROM patients WHERE id = ?").get(targetId);
+  if (!p) return res.status(404).json({ error: "Patient not found." });
+  res.json({ ...p, reportFlag: Boolean(p.reportFlag) });
+});
+
+// Protected feature routers (each route enforces requireAuth + role/ownership checks)
+app.use("/api/reports", reportsRouter);
+app.use("/api/vitals", vitalsRouter);
+app.use("/api/alerts", alertsRouter);
+app.use("/api/thresholds", thresholdsRouter);
 app.use("/api/queue", queueRouter);
-const PORT = 5000;
+
+// Unknown /api routes return clean JSON 404 (Express 5 regex-safe mount)
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "API route not found." });
+});
+
+// Global error handler — never leaks stack traces to clients
+app.use((err, req, res, next) => {
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(400).json({ error: "Uploaded file is too large (max 10 MB)." });
+  }
+  if (err?.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Invalid JSON in request body." });
+  }
+  console.error("Unhandled error:", err.message);
+  res.status(500).json({ error: "Something went wrong on the server." });
+});
+
+const PORT = Number(process.env.PORT) || 5000;
 app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`MediCare Hub server running on http://localhost:${PORT}`);
 });

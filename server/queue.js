@@ -1,5 +1,6 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
 
 const router = express.Router();
 const AVG_CONSULT_MINUTES = 10;
@@ -20,10 +21,13 @@ function triage(reason, patientId) {
 function buildQueue() {
   const rows = db
     .prepare(
-      `SELECT * FROM queue WHERE status != 'done'
-       ORDER BY CASE status WHEN 'in-consult' THEN 0 ELSE 1 END,
-                CASE priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END,
-                id`
+      `SELECT q.*, d.name AS doctorName
+       FROM queue q
+       LEFT JOIN users d ON d.id = q.doctorId
+       WHERE q.status != 'done'
+       ORDER BY CASE q.status WHEN 'in-consult' THEN 0 ELSE 1 END,
+                CASE q.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END,
+                q.id`
     )
     .all();
 
@@ -44,40 +48,107 @@ function buildQueue() {
   };
 }
 
-router.get("/", (req, res) => res.json(buildQueue()));
+// GET /api/queue
+// - Doctors see every queue entry in full.
+// - Patients see ONLY their own entries in full; everyone else is anonymized ON THE SERVER
+//   (no name, no reason, no patientId — safe even if someone inspects the Network tab!).
+router.get("/", requireAuth, (req, res) => {
+  const full = buildQueue();
 
-router.post("/book", (req, res) => {
-  let { patientName, reason, patientId } = req.body || {};
-  patientId = patientId ? Number(patientId) : null;
-
-  if (patientId && !patientName) {
-    const p = db.prepare("SELECT name FROM patients WHERE id = ?").get(patientId);
-    if (p) patientName = p.name;
-  }
-  if (!patientName || !patientName.trim()) {
-    return res.status(400).json({ error: "Patient name is required." });
-  }
-  if (!reason || !reason.trim()) {
-    return res.status(400).json({ error: "Please enter the reason for the visit." });
+  if (req.user.role === "doctor") {
+    return res.json(full);
   }
 
-  const priority = triage(reason, patientId);
-  const info = db
-    .prepare("INSERT INTO queue (patientId, patientName, reason, priority) VALUES (?, ?, ?, ?)")
-    .run(patientId, patientName.trim(), reason.trim(), priority);
+  const sanitizedEntries = full.entries.map((e) => {
+    if (e.patientId != null && e.patientId === req.user.patientId) {
+      return { ...e, isMine: true };
+    }
+    return {
+      id: e.id,
+      isMine: false,
+      priority: e.priority,
+      status: e.status,
+      position: e.position,
+      estimatedWaitMinutes: e.estimatedWaitMinutes,
+    };
+  });
 
-  const entry = buildQueue().entries.find((e) => e.id === Number(info.lastInsertRowid));
-  res.json(entry);
+  return res.json({
+    averageConsultMinutes: full.averageConsultMinutes,
+    currentWaitMinutes: full.currentWaitMinutes,
+    entries: sanitizedEntries,
+  });
 });
 
-router.patch("/:id/status", (req, res) => {
+// POST /api/queue/book
+// - Patients: ALWAYS booked under their own patientId & name.
+// - Doctors: can book for an existing patientId or a walk-in patientName.
+router.post("/book", requireAuth, (req, res) => {
+  const rawReason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (!rawReason) {
+    return res.status(400).json({ error: "Please enter the reason for the visit." });
+  }
+  if (rawReason.length > 300) {
+    return res.status(400).json({ error: "Reason must be under 300 characters." });
+  }
+
+  let patientId = null;
+  let patientName = "";
+
+  if (req.user.role === "patient") {
+    patientId = req.user.patientId;
+    patientName = req.user.name;
+    if (!patientId) {
+      return res.status(400).json({ error: "No patient record is linked to your account." });
+    }
+  } else {
+    patientId = req.body?.patientId ? Number(req.body.patientId) : null;
+    patientName = typeof req.body?.patientName === "string" ? req.body.patientName.trim() : "";
+
+    if (patientId !== null) {
+      if (!Number.isInteger(patientId) || patientId <= 0) {
+        return res.status(400).json({ error: "Invalid patient ID." });
+      }
+      const p = db.prepare("SELECT id, name FROM patients WHERE id = ?").get(patientId);
+      if (!p) {
+        return res.status(404).json({ error: "Selected patient not found." });
+      }
+      if (!patientName) patientName = p.name;
+    }
+
+    if (!patientName) {
+      return res.status(400).json({ error: "Patient name is required." });
+    }
+  }
+
+  const priority = triage(rawReason, patientId);
+  const info = db
+    .prepare("INSERT INTO queue (patientId, patientName, reason, priority) VALUES (?, ?, ?, ?)")
+    .run(patientId, patientName, rawReason, priority);
+
+  const entry = buildQueue().entries.find((e) => e.id === Number(info.lastInsertRowid));
+  res.status(201).json({ ...entry, isMine: req.user.role === "patient" });
+});
+
+// PATCH /api/queue/:id/status  (Doctor-only)
+router.patch("/:id/status", requireAuth, requireRole("doctor"), (req, res) => {
+  const entryId = Number(req.params.id);
+  if (!Number.isInteger(entryId) || entryId <= 0) {
+    return res.status(400).json({ error: "Invalid queue entry ID." });
+  }
   const { status } = req.body || {};
   if (!["waiting", "in-consult", "done"].includes(status)) {
     return res.status(400).json({ error: "Invalid status." });
   }
-  db.prepare("UPDATE queue SET status = ? WHERE id = ?").run(status, req.params.id);
-  const entry = buildQueue().entries.find((e) => e.id === Number(req.params.id));
-  res.json(entry || { id: Number(req.params.id), status });
+
+  const exists = db.prepare("SELECT id FROM queue WHERE id = ?").get(entryId);
+  if (!exists) {
+    return res.status(404).json({ error: "Queue entry not found." });
+  }
+
+  db.prepare("UPDATE queue SET status = ? WHERE id = ?").run(status, entryId);
+  const entry = buildQueue().entries.find((e) => e.id === entryId);
+  res.json(entry || { id: entryId, status });
 });
 
 export default router;

@@ -1,5 +1,6 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
 
 // Normal-range baseline per patient, so each one looks a little different
 const baselines = {};
@@ -24,9 +25,11 @@ const CRITICAL = {
   temperature: { max: 39.5 },
 };
 
+const ALLOWED_METRICS = new Set(["heartRate", "spo2", "systolic", "temperature"]);
+
 const rnd = (n) => (Math.random() - 0.5) * 2 * n;
 const lastReading = {};
-const forced = {}; // patientId -> time until which readings are forced bad (demo spike)
+const forced = {}; // patientId -> timestamp until which readings are forced bad (demo spike)
 
 function nextReading(id) {
   if (forced[id] && forced[id] > Date.now()) {
@@ -96,19 +99,24 @@ function evaluate(patientId, r) {
   return status;
 }
 
+// Simulated vital-sign generator (runs every 4 seconds)
 function tick() {
-  const patients = db.prepare("SELECT id FROM patients").all();
-  const insert = db.prepare(
-    "INSERT INTO vitals (patientId, heartRate, spo2, systolic, diastolic, temperature, status, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  );
-  for (const { id } of patients) {
-    const r = nextReading(id);
-    lastReading[id] = r;
-    const status = evaluate(id, r);
-    insert.run(id, r.heartRate, r.spo2, r.systolic, r.diastolic, r.temperature, status, new Date().toISOString());
+  try {
+    const patients = db.prepare("SELECT id FROM patients").all();
+    const insert = db.prepare(
+      "INSERT INTO vitals (patientId, heartRate, spo2, systolic, diastolic, temperature, status, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    for (const { id } of patients) {
+      const r = nextReading(id);
+      lastReading[id] = r;
+      const status = evaluate(id, r);
+      insert.run(id, r.heartRate, r.spo2, r.systolic, r.diastolic, r.temperature, status, new Date().toISOString());
+    }
+    // Keep the table from growing forever
+    db.prepare("DELETE FROM vitals WHERE id < (SELECT MAX(id) FROM vitals) - 600").run();
+  } catch (err) {
+    console.error("Vitals simulator tick error:", err.message);
   }
-  // Keep the table small
-  db.prepare("DELETE FROM vitals WHERE id < (SELECT MAX(id) FROM vitals) - 600").run();
 }
 tick();
 setInterval(tick, 4000);
@@ -116,7 +124,10 @@ setInterval(tick, 4000);
 // ---------- Vitals routes ----------
 const vitalsRouter = express.Router();
 
-vitalsRouter.get("/latest", (req, res) => {
+// IMPORTANT: Specific routes (/latest, /me) MUST come BEFORE /:patientId/history in Express.
+
+// Doctor-only: latest vitals for all patients (monitoring dashboard)
+vitalsRouter.get("/latest", requireAuth, requireRole("doctor"), (req, res) => {
   const rows = db
     .prepare(
       `SELECT v.*, p.name, p.reportFlag, p.riskLevel
@@ -126,25 +137,85 @@ vitalsRouter.get("/latest", (req, res) => {
     .all();
   res.json(
     rows.map((v) => ({
-      patientId: v.patientId, name: v.name,
-      heartRate: v.heartRate, spo2: v.spo2, systolic: v.systolic, diastolic: v.diastolic,
-      temperature: v.temperature, status: v.status, timestamp: v.timestamp,
-      reportFlag: Boolean(v.reportFlag), riskLevel: v.riskLevel,
+      patientId: v.patientId,
+      name: v.name,
+      heartRate: v.heartRate,
+      spo2: v.spo2,
+      systolic: v.systolic,
+      diastolic: v.diastolic,
+      temperature: v.temperature,
+      status: v.status,
+      timestamp: v.timestamp,
+      reportFlag: Boolean(v.reportFlag),
+      riskLevel: v.riskLevel,
+      simulated: true,
     }))
   );
 });
 
-vitalsRouter.get("/:patientId/history", (req, res) => {
-  const limit = Number(req.query.limit) || 20;
+// Logged-in patient: own latest vitals reading (clearly marked simulated)
+vitalsRouter.get("/me", requireAuth, (req, res) => {
+  if (!req.user.patientId) {
+    return res.status(400).json({ error: "Only patient accounts have personal vitals." });
+  }
+  const v = db
+    .prepare(
+      `SELECT v.*, p.name, p.reportFlag, p.riskLevel
+       FROM vitals v JOIN patients p ON p.id = v.patientId
+       WHERE v.patientId = ?
+       ORDER BY v.id DESC LIMIT 1`
+    )
+    .get(req.user.patientId);
+
+  if (!v) return res.json(null);
+
+  res.json({
+    patientId: v.patientId,
+    name: v.name,
+    heartRate: v.heartRate,
+    spo2: v.spo2,
+    systolic: v.systolic,
+    diastolic: v.diastolic,
+    temperature: v.temperature,
+    status: v.status,
+    timestamp: v.timestamp,
+    reportFlag: Boolean(v.reportFlag),
+    riskLevel: v.riskLevel,
+    simulated: true,
+  });
+});
+
+// Doctors can view any patient's history; patients can view ONLY their own.
+vitalsRouter.get("/:patientId/history", requireAuth, (req, res) => {
+  const targetId = Number(req.params.patientId);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: "Invalid patient ID." });
+  }
+  if (req.user.role !== "doctor" && req.user.patientId !== targetId) {
+    return res.status(403).json({ error: "You can only view your own vitals history." });
+  }
+
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 20;
+
   const rows = db
     .prepare("SELECT * FROM vitals WHERE patientId = ? ORDER BY id DESC LIMIT ?")
-    .all(req.params.patientId, limit);
+    .all(targetId, limit);
   res.json(rows.reverse());
 });
 
-// Demo helper: forces a dangerous reading for ~12 seconds
-vitalsRouter.post("/spike/:patientId", (req, res) => {
-  forced[Number(req.params.patientId)] = Date.now() + 12000;
+// Doctor-only demo helper: forces a dangerous reading for ~12 seconds
+vitalsRouter.post("/spike/:patientId", requireAuth, requireRole("doctor"), (req, res) => {
+  const targetId = Number(req.params.patientId);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: "Invalid patient ID." });
+  }
+  const exists = db.prepare("SELECT id FROM patients WHERE id = ?").get(targetId);
+  if (!exists) {
+    return res.status(404).json({ error: "Patient not found." });
+  }
+
+  forced[targetId] = Date.now() + 12000;
   tick();
   res.json({ ok: true });
 });
@@ -152,7 +223,8 @@ vitalsRouter.post("/spike/:patientId", (req, res) => {
 // ---------- Alerts routes ----------
 export const alertsRouter = express.Router();
 
-alertsRouter.get("/", (req, res) => {
+// Doctor-only: all active (unacknowledged) alerts across all patients
+alertsRouter.get("/", requireAuth, requireRole("doctor"), (req, res) => {
   const rows = db
     .prepare(
       `SELECT a.*, p.name AS patientName FROM alerts a JOIN patients p ON p.id = a.patientId
@@ -162,30 +234,77 @@ alertsRouter.get("/", (req, res) => {
   res.json(rows.map((a) => ({ ...a, acknowledged: Boolean(a.acknowledged) })));
 });
 
-alertsRouter.post("/:id/acknowledge", (req, res) => {
-  db.prepare("UPDATE alerts SET acknowledged = 1 WHERE id = ?").run(req.params.id);
-  res.json({ ok: true });
-});
-alertsRouter.get("/patient/:patientId", (req, res) => {
+// Doctors can view any patient's alerts; patients can view ONLY their own.
+alertsRouter.get("/patient/:patientId", requireAuth, (req, res) => {
+  const targetId = Number(req.params.patientId);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: "Invalid patient ID." });
+  }
+  if (req.user.role !== "doctor" && req.user.patientId !== targetId) {
+    return res.status(403).json({ error: "You can only view your own alerts." });
+  }
+
   const rows = db
     .prepare("SELECT * FROM alerts WHERE patientId = ? ORDER BY id DESC LIMIT 50")
-    .all(req.params.patientId);
+    .all(targetId);
   res.json(rows.map((a) => ({ ...a, acknowledged: Boolean(a.acknowledged) })));
 });
 
-// ---------- Thresholds routes ----------
+// Doctor-only: acknowledge an alert
+alertsRouter.post("/:id/acknowledge", requireAuth, requireRole("doctor"), (req, res) => {
+  const alertId = Number(req.params.id);
+  if (!Number.isInteger(alertId) || alertId <= 0) {
+    return res.status(400).json({ error: "Invalid alert ID." });
+  }
+  const info = db.prepare("UPDATE alerts SET acknowledged = 1 WHERE id = ?").run(alertId);
+  if (info.changes === 0) {
+    return res.status(404).json({ error: "Alert not found." });
+  }
+  res.json({ ok: true });
+});
+
+// ---------- Thresholds routes (Doctor-only) ----------
 export const thresholdsRouter = express.Router();
 
-thresholdsRouter.get("/", (req, res) => res.json(getThresholds()));
+thresholdsRouter.get("/", requireAuth, requireRole("doctor"), (req, res) => {
+  res.json(getThresholds());
+});
 
-thresholdsRouter.put("/", (req, res) => {
+thresholdsRouter.put("/", requireAuth, requireRole("doctor"), (req, res) => {
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Invalid thresholds payload." });
+  }
+
+  const updates = [];
+  for (const [metric, bounds] of Object.entries(req.body)) {
+    if (!ALLOWED_METRICS.has(metric)) {
+      return res.status(400).json({ error: `Unknown metric: ${metric}` });
+    }
+    if (!bounds || typeof bounds !== "object") {
+      return res.status(400).json({ error: `Invalid bounds for ${metric}.` });
+    }
+    const min = bounds.min === null || bounds.min === undefined || bounds.min === "" ? null : Number(bounds.min);
+    const max = bounds.max === null || bounds.max === undefined || bounds.max === "" ? null : Number(bounds.max);
+    if ((min !== null && !Number.isFinite(min)) || (max !== null && !Number.isFinite(max))) {
+      return res.status(400).json({ error: `Thresholds for ${metric} must be valid numbers.` });
+    }
+    if (min !== null && max !== null && min >= max) {
+      return res.status(400).json({ error: `Minimum must be less than maximum for ${metric}.` });
+    }
+    updates.push([metric, min, max]);
+  }
+
   const up = db.prepare(
     `INSERT INTO thresholds (metric, min, max) VALUES (?, ?, ?)
      ON CONFLICT(metric) DO UPDATE SET min = excluded.min, max = excluded.max`
   );
-  for (const [metric, { min = null, max = null }] of Object.entries(req.body)) {
-    up.run(metric, min, max);
-  }
+  const saveAll = db.transaction(() => {
+    for (const [metric, min, max] of updates) {
+      up.run(metric, min, max);
+    }
+  });
+  saveAll();
+
   res.json(getThresholds());
 });
 

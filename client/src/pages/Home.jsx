@@ -27,8 +27,13 @@ export default function Home() {
 
 useEffect(() => {
   const load = () => {
-    axios.get("/api/patients").then((r) => setPatientCount(r.data.length)).catch(() => {});
-    axios.get("/api/summary").then((r) => setSummary(r.data)).catch(() => {});
+    axios
+      .get("/api/summary")
+      .then((r) => {
+        setSummary(r.data);
+        setPatientCount(r.data.patientCount ?? "-");
+      })
+      .catch(() => {});
   };
   load();
   const timer = setInterval(load, 5000);
