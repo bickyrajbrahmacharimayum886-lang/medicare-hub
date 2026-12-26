@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext.jsx";
+import { useToast } from "../ToastContext.jsx";
 
 export default function AuthPage({ initialMode = "login" }) {
   const { user, login, register } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -19,7 +21,6 @@ export default function AuthPage({ initialMode = "login" }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  // If already logged in, send them to their home destination.
   if (user) {
     return <Navigate to={user.role === "doctor" ? "/dashboard" : "/my-health"} replace />;
   }
@@ -50,6 +51,7 @@ export default function AuthPage({ initialMode = "login" }) {
       let signedInUser;
       if (mode === "login") {
         signedInUser = await login(email.trim(), password);
+        toast.success(`Welcome back, ${signedInUser.name}!`);
       } else {
         signedInUser = await register({
           name: name.trim(),
@@ -60,6 +62,7 @@ export default function AuthPage({ initialMode = "login" }) {
           sex: role === "patient" ? sex : undefined,
           doctorCode: role === "doctor" ? doctorCode.trim() : undefined,
         });
+        toast.success(`Account created! Welcome, ${signedInUser.name}.`);
       }
 
       const fallback = signedInUser.role === "doctor" ? "/dashboard" : "/my-health";
@@ -77,23 +80,67 @@ export default function AuthPage({ initialMode = "login" }) {
   }
 
   return (
-    <div className="max-w-md mx-auto">
+    <div className="max-w-4xl mx-auto grid gap-5 md:grid-cols-[0.9fr_1.1fr] items-start">
+      {/* Side info panel */}
+      <div className="bg-teal-800 text-white rounded-3xl p-7 shadow-sm space-y-5">
+        <span className="inline-block text-xs font-semibold uppercase tracking-wide bg-white/10 px-3 py-1 rounded-full">
+          Secure Portal
+        </span>
+        <h2 className="text-2xl font-extrabold leading-tight">
+          Private access for patients &amp; doctors.
+        </h2>
+        <ul className="space-y-3 text-sm text-teal-50">
+          <li className="flex gap-2.5 items-start">
+            <span className="mt-0.5 grid place-items-center size-5 rounded-full bg-teal-600 text-xs font-bold shrink-0">
+              ✓
+            </span>
+            <span>
+              <strong>Patients</strong> see only their own reports, vitals, alerts, and queue entries.
+            </span>
+          </li>
+          <li className="flex gap-2.5 items-start">
+            <span className="mt-0.5 grid place-items-center size-5 rounded-full bg-teal-600 text-xs font-bold shrink-0">
+              ✓
+            </span>
+            <span>
+              <strong>Doctors</strong> monitor all patients, adjust alert thresholds, manage the queue, and add private clinical notes.
+            </span>
+          </li>
+          <li className="flex gap-2.5 items-start">
+            <span className="mt-0.5 grid place-items-center size-5 rounded-full bg-teal-600 text-xs font-bold shrink-0">
+              ✓
+            </span>
+            <span>
+              Sessions use signed <strong>httpOnly</strong> cookies and <strong>bcrypt</strong> password hashes.
+            </span>
+          </li>
+        </ul>
+        <p className="text-[11px] text-teal-200 pt-2 border-t border-white/10">
+          Demo project only. Vital signs shown after login are simulated.
+        </p>
+      </div>
+
+      {/* Auth form card */}
       <div className="bg-white rounded-3xl p-7 shadow-sm border border-black/5">
-        <div className="flex bg-teal-50 rounded-full p-1 mb-6">
+        <div className="flex bg-teal-50 rounded-full p-1 mb-6" role="tablist" aria-label="Authentication mode">
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "login"}
             onClick={() => switchMode("login")}
             className={`flex-1 py-2 rounded-full text-sm font-semibold transition ${
-              mode === "login" ? "bg-teal-700 text-white" : "text-teal-900"
+              mode === "login" ? "bg-teal-700 text-white shadow-sm" : "text-teal-900"
             }`}
           >
             Log in
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "register"}
             onClick={() => switchMode("register")}
             className={`flex-1 py-2 rounded-full text-sm font-semibold transition ${
-              mode === "register" ? "bg-teal-700 text-white" : "text-teal-900"
+              mode === "register" ? "bg-teal-700 text-white shadow-sm" : "text-teal-900"
             }`}
           >
             Create account
@@ -105,16 +152,16 @@ export default function AuthPage({ initialMode = "login" }) {
         </h1>
         <p className="text-sm text-slate-600 mt-1">
           {mode === "login"
-            ? "Sign in to access your health portal."
-            : "Patients register freely. Doctors require the staff signup code."}
+            ? "Sign in with your email and password."
+            : "Patients sign up freely. Doctors need the staff signup code."}
         </p>
 
         {mode === "register" && (
           <div className="mt-5">
             <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
-              Account type
+              Register as
             </span>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Account role">
               {[
                 ["patient", "Patient"],
                 ["doctor", "Doctor / Staff"],
@@ -122,6 +169,8 @@ export default function AuthPage({ initialMode = "login" }) {
                 <button
                   key={value}
                   type="button"
+                  role="tab"
+                  aria-selected={role === value}
                   onClick={() => {
                     setRole(value);
                     setError("");
@@ -192,6 +241,7 @@ export default function AuthPage({ initialMode = "login" }) {
               <button
                 type="button"
                 onClick={() => setShowPassword((s) => !s)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-teal-700 hover:underline"
               >
                 {showPassword ? "Hide" : "Show"}
@@ -264,7 +314,7 @@ export default function AuthPage({ initialMode = "login" }) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-teal-700 text-white font-semibold py-3 rounded-full hover:bg-teal-800 transition disabled:opacity-60"
+            className="w-full bg-teal-700 text-white font-semibold py-3 rounded-full hover:bg-teal-800 transition shadow-sm disabled:opacity-60"
           >
             {submitting
               ? "Please wait..."

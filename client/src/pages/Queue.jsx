@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import { useAuth } from "../AuthContext.jsx";
+import { useToast } from "../ToastContext.jsx";
+import { CardSkeleton, EmptyState } from "../components/Skeleton.jsx";
 
 const PRIORITY = {
   critical: "bg-red-100 text-red-800",
@@ -10,6 +12,7 @@ const PRIORITY = {
 
 export default function Queue() {
   const { user, isDoctor } = useAuth();
+  const toast = useToast();
   const [queue, setQueue] = useState({ entries: [], currentWaitMinutes: 0, averageConsultMinutes: 10 });
   const [patients, setPatients] = useState([]);
   const [doctors, setDoctors] = useState([]);
@@ -20,6 +23,7 @@ export default function Queue() {
   const [booked, setBooked] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const load = useCallback(async () => {
     try {
@@ -28,6 +32,8 @@ export default function Queue() {
       setError("");
     } catch (err) {
       setError(err.response?.data?.error || "Cannot reach the server. Is it running?");
+    } finally {
+      setInitialLoading(false);
     }
   }, []);
 
@@ -36,9 +42,16 @@ export default function Queue() {
       axios.get("/api/patients").then((r) => setPatients(r.data)).catch(() => {});
       axios.get("/api/auth/doctors").then((r) => setDoctors(r.data)).catch(() => {});
     }
-    load();
-    const timer = setInterval(load, 3000);
-    return () => clearInterval(timer);
+    const initial = setTimeout(() => {
+      void load();
+    }, 0);
+    const timer = setInterval(() => {
+      void load();
+    }, 3000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(timer);
+    };
   }, [load, isDoctor]);
 
   function pickPatient(id) {
@@ -64,9 +77,12 @@ export default function Queue() {
       const { data } = await axios.post("/api/queue/book", payload);
       setBooked(data);
       setReason("");
+      toast.success(`Booked at position #${data.position} (${data.priority}).`);
       load();
     } catch (err) {
-      setError(err.response?.data?.error || "Could not book. Is the server running?");
+      const msg = err.response?.data?.error || "Could not book. Is the server running?";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -75,9 +91,12 @@ export default function Queue() {
   async function setStatus(id, status) {
     try {
       await axios.patch(`/api/queue/${id}/status`, { status });
+      toast.success(`Queue status updated to "${status}".`);
       load();
     } catch (err) {
-      setError(err.response?.data?.error || "Could not update queue status.");
+      const msg = err.response?.data?.error || "Could not update queue status.";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -86,9 +105,12 @@ export default function Queue() {
       await axios.patch(`/api/queue/${entryId}/assign`, {
         doctorId: nextDoctorId ? Number(nextDoctorId) : null,
       });
+      toast.success(nextDoctorId ? "Doctor assigned." : "Doctor unassigned.");
       load();
     } catch (err) {
-      setError(err.response?.data?.error || "Could not assign doctor.");
+      const msg = err.response?.data?.error || "Could not assign doctor.";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -210,7 +232,15 @@ export default function Queue() {
               Other patients&apos; names and reasons are removed by the server to protect their privacy.
             </p>
           )}
-          {queue.entries.length === 0 && <p className="text-sm text-slate-500 mt-3">The queue is empty.</p>}
+          {initialLoading ? (
+            <div className="mt-4">
+              <CardSkeleton lines={3} className="shadow-none border-0 p-0" />
+            </div>
+          ) : queue.entries.length === 0 ? (
+            <div className="mt-4">
+              <EmptyState title="The queue is empty" description="New bookings will appear here in priority order." />
+            </div>
+          ) : null}
           <div className="mt-4 space-y-3">
             {queue.entries.map((e) => {
               const showDetails = isDoctor || e.isMine;

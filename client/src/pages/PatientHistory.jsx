@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../AuthContext.jsx";
+import { useToast } from "../ToastContext.jsx";
+import { CardSkeleton, EmptyState } from "../components/Skeleton.jsx";
 
 // SQLite timestamps are UTC without a "Z"
 const when = (s) => {
@@ -33,6 +35,7 @@ const METRIC_LABEL = {
 export default function PatientHistory() {
   const { id } = useParams();
   const { user } = useAuth();
+  const toast = useToast();
   const [patient, setPatient] = useState(null);
   const [reports, setReports] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -78,8 +81,11 @@ export default function PatientHistory() {
       });
       setNotes((prev) => [data, ...prev]);
       setNoteText("");
+      toast.success("Doctor note saved.");
     } catch (err) {
-      setNoteError(err.response?.data?.error || "Could not save note.");
+      const msg = err.response?.data?.error || "Could not save note.";
+      setNoteError(msg);
+      toast.error(msg);
     } finally {
       setSavingNote(false);
     }
@@ -89,13 +95,27 @@ export default function PatientHistory() {
     try {
       await axios.delete(`/api/notes/${noteId}`);
       setNotes((prev) => prev.filter((n) => n.id !== noteId));
+      toast.info("Note deleted.");
     } catch (err) {
-      setNoteError(err.response?.data?.error || "Could not delete note.");
+      const msg = err.response?.data?.error || "Could not delete note.";
+      setNoteError(msg);
+      toast.error(msg);
     }
   }
 
   if (error) return <p className="text-red-700">{error}</p>;
-  if (!patient) return <p className="text-slate-600">Loading patient record...</p>;
+  if (!patient) {
+    return (
+      <div className="space-y-5">
+        <CardSkeleton lines={2} />
+        <CardSkeleton lines={3} />
+        <div className="grid gap-5 lg:grid-cols-2">
+          <CardSkeleton lines={3} />
+          <CardSkeleton lines={3} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -165,7 +185,7 @@ export default function PatientHistory() {
 
         <div className="mt-5 space-y-3">
           {notes.length === 0 ? (
-            <p className="text-sm text-slate-500">No notes added for this patient yet.</p>
+            <EmptyState title="No doctor notes yet" description="Add private clinical notes for follow-ups or observations above." />
           ) : (
             notes.map((n) => (
               <div key={n.id} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">

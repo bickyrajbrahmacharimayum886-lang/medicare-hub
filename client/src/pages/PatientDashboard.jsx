@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../AuthContext.jsx";
+import { useToast } from "../ToastContext.jsx";
+import { CardSkeleton, EmptyState } from "../components/Skeleton.jsx";
 
 // SQLite CURRENT_TIMESTAMP values are UTC without a trailing "Z"
 const when = (s) => {
@@ -44,6 +46,7 @@ const METRIC_LABEL = {
 
 export default function PatientDashboard() {
   const { user } = useAuth();
+  const toast = useToast();
   const [vitals, setVitals] = useState(null);
   const [reports, setReports] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -54,14 +57,17 @@ export default function PatientDashboard() {
   const [bookMsg, setBookMsg] = useState("");
   const [bookError, setBookError] = useState("");
   const [error, setError] = useState("");
+  const [initialLoading, setInitialLoading] = useState(true);
+
+  const patientId = user?.patientId;
 
   const load = useCallback(async () => {
-    if (!user?.patientId) return;
+    if (!patientId) return;
     try {
       const [v, r, a, q] = await Promise.all([
         axios.get("/api/vitals/me"),
         axios.get("/api/reports"),
-        axios.get(`/api/alerts/patient/${user.patientId}`),
+        axios.get(`/api/alerts/patient/${patientId}`),
         axios.get("/api/queue"),
       ]);
       setVitals(v.data);
@@ -72,13 +78,22 @@ export default function PatientDashboard() {
       setError("");
     } catch (err) {
       setError(err.response?.data?.error || "Could not load your health summary.");
+    } finally {
+      setInitialLoading(false);
     }
-  }, [user?.patientId]);
+  }, [patientId]);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 4000);
-    return () => clearInterval(timer);
+    const initial = setTimeout(() => {
+      void load();
+    }, 0);
+    const timer = setInterval(() => {
+      void load();
+    }, 4000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(timer);
+    };
   }, [load]);
 
   async function handleQuickBook(e) {
@@ -96,9 +111,12 @@ export default function PatientDashboard() {
       setBookMsg(
         `Booked! Position #${data.position} · Estimated wait ~${data.estimatedWaitMinutes} min (${data.priority} priority).`
       );
+      toast.success(`Visit booked at position #${data.position}`);
       load();
     } catch (err) {
-      setBookError(err.response?.data?.error || "Could not book a visit.");
+      const msg = err.response?.data?.error || "Could not book a visit.";
+      setBookError(msg);
+      toast.error(msg);
     } finally {
       setBooking(false);
     }
@@ -106,6 +124,19 @@ export default function PatientDashboard() {
 
   const openAlerts = alerts.filter((a) => !a.acknowledged);
   const vs = vitals ? VITAL_STATUS[vitals.status] || VITAL_STATUS.normal : null;
+
+  if (initialLoading) {
+    return (
+      <div className="space-y-5">
+        <CardSkeleton lines={2} />
+        <div className="grid gap-5 lg:grid-cols-2">
+          <CardSkeleton lines={4} />
+          <CardSkeleton lines={4} />
+        </div>
+        <CardSkeleton lines={3} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -295,9 +326,20 @@ export default function PatientDashboard() {
           </div>
 
           {reports.length === 0 ? (
-            <p className="text-sm text-slate-500 mt-3">
-              You have not analyzed any reports yet. Upload a lab PDF or paste report text to get plain-language explanations.
-            </p>
+            <div className="mt-4">
+              <EmptyState
+                title="No lab reports yet"
+                description="Upload a text-based PDF or paste report text to get plain-language explanations for up to 55 tests."
+                action={
+                  <Link
+                    to="/reports"
+                    className="inline-block bg-teal-700 text-white text-xs font-semibold px-4 py-2 rounded-full hover:bg-teal-800 transition"
+                  >
+                    Analyze your first report
+                  </Link>
+                }
+              />
+            </div>
           ) : (
             <div className="mt-4 space-y-3">
               {reports.map((r) => (

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { useAuth } from "../AuthContext.jsx";
+import { useToast } from "../ToastContext.jsx";
 
 const STATUS_STYLES = {
   normal: "bg-green-100 text-green-800",
@@ -12,6 +13,7 @@ const STATUS_STYLES = {
 
 export default function ReportAnalyzer() {
   const { user, isDoctor } = useAuth();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const [patients, setPatients] = useState([]);
   const [patientId, setPatientId] = useState(() => searchParams.get("patientId") || "");
@@ -42,8 +44,11 @@ export default function ReportAnalyzer() {
     try {
       const { data } = await axios.post("/api/reports/analyze", form);
       setReport(data);
+      toast.success(`Analyzed ${data.totalTests} lab test${data.totalTests === 1 ? "" : "s"}.`);
     } catch (err) {
-      setError(err.response?.data?.error || "Something went wrong. Is the server running?");
+      const msg = err.response?.data?.error || "Something went wrong. Is the server running?";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }

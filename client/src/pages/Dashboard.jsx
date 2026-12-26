@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
+import { useToast } from "../ToastContext.jsx";
+import { CardSkeleton, EmptyState } from "../components/Skeleton.jsx";
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
 } from "recharts";
@@ -32,11 +34,13 @@ function Tile({ label, value, unit }) {
 }
 
 export default function Dashboard() {
+  const toast = useToast();
   const [vitals, setVitals] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [history, setHistory] = useState([]);
   const [selected, setSelected] = useState(1);
   const [error, setError] = useState("");
+  const [initialLoading, setInitialLoading] = useState(true);
 
   // Threshold settings panel state
   const [showSettings, setShowSettings] = useState(false);
@@ -68,13 +72,22 @@ export default function Dashboard() {
       setError("");
     } catch (err) {
       setError(err.response?.data?.error || "Cannot reach the server. Is it running?");
+    } finally {
+      setInitialLoading(false);
     }
   }, [selected]);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 3000);
-    return () => clearInterval(timer);
+    const initial = setTimeout(() => {
+      void load();
+    }, 0);
+    const timer = setInterval(() => {
+      void load();
+    }, 3000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(timer);
+    };
   }, [load]);
 
   useEffect(() => {
@@ -89,13 +102,23 @@ export default function Dashboard() {
   }, [showSettings]);
 
   async function acknowledge(id) {
-    await axios.post(`/api/alerts/${id}/acknowledge`);
-    load();
+    try {
+      await axios.post(`/api/alerts/${id}/acknowledge`);
+      toast.success("Alert acknowledged.");
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Could not acknowledge alert.");
+    }
   }
 
   async function simulateEmergency() {
-    await axios.post(`/api/vitals/spike/${selected}`);
-    load();
+    try {
+      await axios.post(`/api/vitals/spike/${selected}`);
+      toast.info(`Emergency spike triggered for ${selectedName} (~12s).`);
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Could not trigger emergency spike.");
+    }
   }
 
   function updateThresholdField(metric, field, value) {
@@ -117,8 +140,11 @@ export default function Dashboard() {
       const { data } = await axios.put("/api/thresholds", thresholds);
       setThresholds(data);
       setThMsg("Thresholds saved! New readings will be checked against these limits.");
+      toast.success("Alert thresholds saved.");
     } catch (err) {
-      setThError(err.response?.data?.error || "Could not save thresholds.");
+      const msg = err.response?.data?.error || "Could not save thresholds.";
+      setThError(msg);
+      toast.error(msg);
     } finally {
       setSavingTh(false);
     }
@@ -126,6 +152,19 @@ export default function Dashboard() {
 
   const selectedName = vitals.find((v) => v.patientId === selected)?.name || "patient";
   const criticalCount = alerts.filter((a) => a.severity === "critical").length;
+
+  if (initialLoading) {
+    return (
+      <div className="space-y-5">
+        <CardSkeleton lines={2} />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <CardSkeleton lines={3} />
+          <CardSkeleton lines={3} />
+          <CardSkeleton lines={3} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -272,7 +311,11 @@ export default function Dashboard() {
         {/* Alerts */}
         <div className="bg-white rounded-3xl p-5 shadow-sm h-fit" aria-live="polite">
           <h2 className="font-extrabold text-lg text-slate-900">Active alerts</h2>
-          {alerts.length === 0 && <p className="text-sm text-slate-500 mt-3">No active alerts.</p>}
+          {alerts.length === 0 && (
+            <div className="mt-3">
+              <EmptyState title="All clear" description="No active vital-sign alerts right now." />
+            </div>
+          )}
           <div className="mt-3 space-y-3">
             {alerts.map((a) => (
               <div
