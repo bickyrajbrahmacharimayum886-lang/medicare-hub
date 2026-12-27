@@ -291,10 +291,14 @@ When `client/dist` exists, Express automatically serves the built React app and 
 
 - **Build command:** `npm --prefix client install && npm --prefix client run build && npm --prefix server install` *(on Linux hosts like Render; on Windows run one command per line)*
 - **Start command:** `npm --prefix server start`
-- **Environment variables:** set `NODE_ENV=production`, `JWT_SECRET`, and `DOCTOR_SIGNUP_CODE` in the hosting dashboard (`PORT` is injected automatically by Render).
+- **Environment variables on Render:**
+  - `NODE_ENV=production` (enables `Secure` flag on login cookies behind Render's HTTPS proxy)
+  - `JWT_SECRET=<your-long-random-hex-secret>`
+  - `DOCTOR_SIGNUP_CODE=<your-secret-doctor-code>`
+  - *(Render automatically injects `PORT` and `RENDER_EXTERNAL_URL`.)*
 - **Free-tier limits to know:**
   - Free services **sleep** after inactivity, so the first request can take 30–60 seconds to wake up.
-  - Free disks are **ephemeral** — `server/medicare.db` resets whenever the service restarts or redeploys (suitable for demos only; use PostgreSQL for persistent production data).
+  - Free disks are **ephemeral** — `server/medicare.db` resets whenever the service restarts or redeploys, so the server automatically re-seeds the demo doctor and demo patient accounts whenever the `users` table is empty.
 
 ---
 

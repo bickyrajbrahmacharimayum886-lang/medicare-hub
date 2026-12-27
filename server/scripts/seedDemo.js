@@ -1,7 +1,9 @@
-// DEMO-ONLY seed script: creates one demo doctor account and one demo patient account.
-// Run from server/:  npm run seed:demo
-// Safe to run multiple times (skips accounts whose emails already exist).
+// Demo-only account seeder.
+// Can be imported by server/index.js (auto-seeds on startup if users table is empty)
+// or run directly via:  npm run seed:demo
 
+import path from "path";
+import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import db from "../db.js";
 
@@ -19,20 +21,25 @@ const DEMO_PATIENT = {
   sex: "male",
 };
 
-async function seed() {
+export async function seedDemoAccounts({ onlyIfUsersEmpty = false, quiet = false } = {}) {
+  if (onlyIfUsersEmpty) {
+    const userCount = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
+    if (userCount > 0) return false;
+  }
+
   // 1. Demo Doctor
   const existingDoctor = db
     .prepare("SELECT id FROM users WHERE email = ?")
     .get(DEMO_DOCTOR.email);
 
-  if (existingDoctor) {
-    console.log(`Demo doctor already exists: ${DEMO_DOCTOR.email}`);
-  } else {
+  if (!existingDoctor) {
     const hash = await bcrypt.hash(DEMO_DOCTOR.password, 10);
     db.prepare(
       "INSERT INTO users (name, email, passwordHash, role, patientId) VALUES (?, ?, ?, 'doctor', NULL)"
     ).run(DEMO_DOCTOR.name, DEMO_DOCTOR.email, hash);
-    console.log(`Created demo doctor: ${DEMO_DOCTOR.email}`);
+    if (!quiet) console.log(`Created demo doctor: ${DEMO_DOCTOR.email}`);
+  } else if (!quiet) {
+    console.log(`Demo doctor already exists: ${DEMO_DOCTOR.email}`);
   }
 
   // 2. Demo Patient (link to sample patient #1 Ravi Kumar if not yet linked)
@@ -40,9 +47,7 @@ async function seed() {
     .prepare("SELECT id FROM users WHERE email = ?")
     .get(DEMO_PATIENT.email);
 
-  if (existingPatientUser) {
-    console.log(`Demo patient already exists: ${DEMO_PATIENT.email}`);
-  } else {
+  if (!existingPatientUser) {
     const linked = db.prepare("SELECT id FROM users WHERE patientId = 1").get();
     let patientId = null;
 
@@ -62,15 +67,27 @@ async function seed() {
     db.prepare(
       "INSERT INTO users (name, email, passwordHash, role, patientId) VALUES (?, ?, ?, 'patient', ?)"
     ).run(DEMO_PATIENT.name, DEMO_PATIENT.email, hash, patientId);
-    console.log(`Created demo patient: ${DEMO_PATIENT.email} (patientId=${patientId})`);
+    if (!quiet) console.log(`Created demo patient: ${DEMO_PATIENT.email} (patientId=${patientId})`);
+  } else if (!quiet) {
+    console.log(`Demo patient already exists: ${DEMO_PATIENT.email}`);
   }
 
-  console.log("\nDEMO ACCOUNTS ONLY (never use in production):");
-  console.log(`  Doctor : ${DEMO_DOCTOR.email} / ${DEMO_DOCTOR.password}`);
-  console.log(`  Patient: ${DEMO_PATIENT.email} / ${DEMO_PATIENT.password}`);
+  return true;
 }
 
-seed().catch((err) => {
-  console.error("Failed to seed demo accounts:", err);
-  process.exit(1);
-});
+// Run when invoked directly from CLI (`node scripts/seedDemo.js`)
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  seedDemoAccounts()
+    .then(() => {
+      console.log("\nDEMO ACCOUNTS ONLY (never use in production):");
+      console.log(`  Doctor : ${DEMO_DOCTOR.email} / ${DEMO_DOCTOR.password}`);
+      console.log(`  Patient: ${DEMO_PATIENT.email} / ${DEMO_PATIENT.password}`);
+    })
+    .catch((err) => {
+      console.error("Failed to seed demo accounts:", err);
+      process.exit(1);
+    });
+}

@@ -15,6 +15,7 @@ import vitalsRouter, { alertsRouter, thresholdsRouter } from "./vitals.js";
 import queueRouter from "./queue.js";
 import notesRouter from "./notes.js";
 import { getJwtSecret, requireAuth, requireRole } from "./middleware/auth.js";
+import { seedDemoAccounts } from "./scripts/seedDemo.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +29,9 @@ try {
 }
 
 const app = express();
+
+// Trust the first reverse proxy (needed on Render so rate-limiting & secure cookies work over HTTPS).
+app.set("trust proxy", 1);
 
 // Security headers (allows Google Fonts when serving the built React client).
 app.use(
@@ -45,10 +49,10 @@ app.use(
   })
 );
 
-// Allow requests from the frontend dev server (with cookies enabled).
+// Allow requests from the frontend dev server or Render origin (with cookies enabled).
 app.use(
   cors({
-    origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
+    origin: process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL || "http://localhost:5173",
     credentials: true,
   })
 );
@@ -130,6 +134,13 @@ app.use((err, req, res, next) => {
   console.error("Unhandled error:", err.message);
   res.status(500).json({ error: "Something went wrong on the server." });
 });
+
+// Auto-seed demo accounts on startup if the users table is empty
+// (useful on Render free tier where the SQLite file resets on restart).
+const seeded = await seedDemoAccounts({ onlyIfUsersEmpty: true, quiet: true });
+if (seeded) {
+  console.log("Auto-seeded demo doctor and patient accounts (users table was empty).");
+}
 
 const PORT = Number(process.env.PORT) || 5000;
 app.listen(PORT, () => {

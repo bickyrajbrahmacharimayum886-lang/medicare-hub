@@ -2,11 +2,11 @@ import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 
-// Always store medicare.db inside the server/ folder,
-// no matter which directory you run "node" from.
+// Always store medicare.db inside the server/ folder by default,
+// or use DB_PATH if provided (helpful for persistent disks or isolated tests).
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const dbPath = path.join(__dirname, "medicare.db");
+const dbPath = process.env.DB_PATH || path.join(__dirname, "medicare.db");
 
 const db = new Database(dbPath);
 db.pragma("journal_mode = WAL");
